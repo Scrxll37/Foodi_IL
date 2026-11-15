@@ -628,20 +628,33 @@ export const RestaurantDashboardPage: React.FC = () => {
   const persistRestaurantUpdate = useCallback(
     async (updated: Restaurant) => {
       setRestaurants((prev) => {
-        const next = prev.map((r) => (r.id === updated.id ? updated : r));
+        const next = prev.map((r) => (r.id === updated.id || r.slug === updated.slug ? updated : r));
         try {
           localStorage.setItem("foodi_restaurants", JSON.stringify(next));
+          localStorage.removeItem("foodi_cache_restaurants_all");
+          localStorage.removeItem(`foodi_cache_restaurant_${updated.id}`);
+          localStorage.removeItem(`foodi_cache_restaurant_${updated.slug}`);
           window.dispatchEvent(new Event("storage"));
         } catch {}
         return next;
       });
 
       try {
-        await fetch("/api/restaurants/update", {
+        const res = await fetch("/api/restaurants/update", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(updated)
         });
+        if (res.ok) {
+          const json = await res.json();
+          if (json.restaurant) {
+            setRestaurants((prev) =>
+              prev.map((r) =>
+                r.id === json.restaurant.id || r.slug === json.restaurant.slug ? json.restaurant : r
+              )
+            );
+          }
+        }
       } catch {}
     },
     []
@@ -758,7 +771,7 @@ export const RestaurantDashboardPage: React.FC = () => {
     navigate("/login");
   };
 
-  const handleSaveManagerProfile = () => {
+  const handleSaveManagerProfile = async () => {
     if (!managerForm.name.trim() || !managerForm.email.trim()) {
       alert("Veuillez renseigner le nom et l'adresse email.");
       return;
@@ -769,6 +782,19 @@ export const RestaurantDashboardPage: React.FC = () => {
         return;
       }
     }
+
+    try {
+      await fetch("/api/auth/profile", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: user?.id,
+          email: managerForm.email.trim(),
+          name: managerForm.name.trim(),
+          password: managerForm.newPassword || undefined,
+        })
+      });
+    } catch {}
 
     const updatedSession: ManagerSession = {
       email: managerForm.email.trim(),

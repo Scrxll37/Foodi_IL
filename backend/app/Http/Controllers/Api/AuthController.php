@@ -238,6 +238,9 @@ class AuthController extends Controller
         if ($request->has('phone_number')) {
             $user->phone_number = trim($request->input('phone_number'));
         }
+        if ($request->filled('password') && strlen($request->input('password')) >= 6) {
+            $user->password = Hash::make($request->input('password'));
+        }
         $user->save();
 
         return response()->json([

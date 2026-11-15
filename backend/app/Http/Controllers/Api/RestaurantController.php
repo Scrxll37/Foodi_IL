@@ -148,28 +148,254 @@ class RestaurantController extends Controller
     {
         $id = $request->input('id');
         $slug = $request->input('slug');
+        $restaurantId = $request->input('restaurantId');
 
-        $restaurant = Restaurant::where(function ($q) use ($id, $slug) {
-            if ($id) $q->where('id', $id);
-            if ($slug) $q->orWhere('slug', $slug);
+        $restaurant = Restaurant::where(function ($q) use ($id, $slug, $restaurantId) {
+            if ($id && is_numeric($id)) {
+                $q->where('id', $id);
+            }
+            if ($slug) {
+                $q->orWhere('slug', $slug);
+            }
+            if ($id && !is_numeric($id)) {
+                $q->orWhere('slug', $id);
+            }
+            if ($restaurantId) {
+                if (is_numeric($restaurantId)) {
+                    $q->orWhere('id', $restaurantId);
+                } else {
+                    $q->orWhere('slug', $restaurantId);
+                }
+            }
         })->first();
+
+        if (!$restaurant && $request->filled('name')) {
+            $restaurant = Restaurant::where('name', $request->input('name'))->first();
+        }
 
         if (!$restaurant) {
             return response()->json(['success' => false, 'message' => 'Restaurant non trouvé'], 404);
         }
 
-        if ($request->has('autoAcceptOrders')) {
-            $restaurant->auto_accept_orders = (bool) $request->input('autoAcceptOrders');
+        if ($request->filled('name')) {
+            $restaurant->name = trim($request->input('name'));
         }
-        if ($request->has('isOpen')) {
-            $restaurant->is_accepting_orders = (bool) $request->input('isOpen');
+        if ($request->filled('phone')) {
+            $restaurant->phone_number = trim($request->input('phone'));
+        } elseif ($request->filled('phone_number')) {
+            $restaurant->phone_number = trim($request->input('phone_number'));
         }
-        if ($request->has('deliveryFee')) {
-            $restaurant->base_delivery_fee = (float) $request->input('deliveryFee');
+        if ($request->filled('address')) {
+            $restaurant->address = trim($request->input('address'));
+        }
+        if ($request->filled('neighborhood')) {
+            $restaurant->neighborhood = trim($request->input('neighborhood'));
+        }
+        if ($request->has('description')) {
+            $restaurant->description = $request->input('description');
+        }
+        if ($request->filled('email')) {
+            $restaurant->email = trim($request->input('email'));
+        }
+        if ($request->filled('city')) {
+            $restaurant->city = trim($request->input('city'));
+        }
+        if ($request->has('avgPrepMinutes')) {
+            $restaurant->estimated_prep_time_minutes = (int) $request->input('avgPrepMinutes');
+        } elseif ($request->has('prepTime')) {
+            $restaurant->estimated_prep_time_minutes = (int) $request->input('prepTime');
         }
         if ($request->has('minOrder')) {
             $restaurant->minimum_order_amount = (float) $request->input('minOrder');
+        } elseif ($request->has('minimum_order_amount')) {
+            $restaurant->minimum_order_amount = (float) $request->input('minimum_order_amount');
         }
+        if ($request->has('deliveryFee')) {
+            $restaurant->base_delivery_fee = (float) $request->input('deliveryFee');
+        } elseif ($request->has('base_delivery_fee')) {
+            $restaurant->base_delivery_fee = (float) $request->input('base_delivery_fee');
+        }
+        if ($request->has('isOpen')) {
+            $restaurant->is_accepting_orders = (bool) $request->input('isOpen');
+        } elseif ($request->has('is_accepting_orders')) {
+            $restaurant->is_accepting_orders = (bool) $request->input('is_accepting_orders');
+        }
+        if ($request->has('autoAcceptOrders')) {
+            $restaurant->auto_accept_orders = (bool) $request->input('autoAcceptOrders');
+        } elseif ($request->has('auto_accept_orders')) {
+            $restaurant->auto_accept_orders = (bool) $request->input('auto_accept_orders');
+        }
+
+        $logoInput = $request->input('logo') ?: $request->input('logo_path');
+        if (!empty($logoInput)) {
+            if (preg_match('/^data:image\/(png|jpeg|jpg);base64,(.+)$/is', $logoInput, $matches)) {
+                $ext = (strtolower($matches[1]) === 'png') ? 'png' : 'jpg';
+                $bin = base64_decode($matches[2], true);
+                if ($bin !== false) {
+                    $destDir = base_path('../frontend/public/images/restaurants');
+                    if (!is_dir($destDir)) mkdir($destDir, 0755, true);
+                    $filename = ($restaurant->slug ?: 'logo') . '-' . time() . '.' . $ext;
+                    file_put_contents($destDir . DIRECTORY_SEPARATOR . $filename, $bin);
+                    $backendDir = public_path('images/restaurants');
+                    if (!is_dir($backendDir)) mkdir($backendDir, 0755, true);
+                    file_put_contents($backendDir . DIRECTORY_SEPARATOR . $filename, $bin);
+                    $restaurant->logo_path = '/images/restaurants/' . $filename;
+                }
+            } elseif (str_starts_with($logoInput, '/images/') || str_starts_with($logoInput, 'http')) {
+                $restaurant->logo_path = $logoInput;
+            }
+        }
+
+        $coverInput = $request->input('cover') ?: $request->input('cover_image_path');
+        if (!empty($coverInput)) {
+            if (preg_match('/^data:image\/(png|jpeg|jpg);base64,(.+)$/is', $coverInput, $matches)) {
+                $ext = (strtolower($matches[1]) === 'png') ? 'png' : 'jpg';
+                $bin = base64_decode($matches[2], true);
+                if ($bin !== false) {
+                    $destDir = base_path('../frontend/public/images/banners');
+                    if (!is_dir($destDir)) mkdir($destDir, 0755, true);
+                    $filename = ($restaurant->slug ?: 'banner') . '-' . time() . '.' . $ext;
+                    file_put_contents($destDir . DIRECTORY_SEPARATOR . $filename, $bin);
+                    $backendDir = public_path('images/banners');
+                    if (!is_dir($backendDir)) mkdir($backendDir, 0755, true);
+                    file_put_contents($backendDir . DIRECTORY_SEPARATOR . $filename, $bin);
+                    $restaurant->cover_image_path = '/images/banners/' . $filename;
+                }
+            } elseif (str_starts_with($coverInput, '/images/') || str_starts_with($coverInput, 'http')) {
+                $restaurant->cover_image_path = $coverInput;
+            }
+        }
+
+        if ($request->filled('cuisine')) {
+            $cuisineName = trim($request->input('cuisine'));
+            $cType = \App\Models\CuisineType::where('name', $cuisineName)
+                ->orWhere('slug', \Illuminate\Support\Str::slug($cuisineName))
+                ->first();
+            if ($cType) {
+                $restaurant->cuisineTypes()->sync([$cType->id]);
+            }
+        }
+
+        if ($request->filled('openingTime') || $request->filled('closingTime')) {
+            $opensAt = $request->input('openingTime') ?: '11:00';
+            $closesAt = $request->input('closingTime') ?: '23:30';
+            if (strlen($opensAt) === 5) $opensAt .= ':00';
+            if (strlen($closesAt) === 5) $closesAt .= ':00';
+            for ($d = 0; $d <= 6; $d++) {
+                \App\Models\RestaurantSchedule::updateOrCreate(
+                    ['restaurant_id' => $restaurant->id, 'day_of_week' => $d],
+                    ['opens_at' => $opensAt, 'closes_at' => $closesAt, 'is_closed' => false]
+                );
+            }
+        }
+
+        if ($request->has('branches') && is_array($request->input('branches'))) {
+            $submittedBranches = $request->input('branches');
+            foreach ($submittedBranches as $b) {
+                $bName = $b['name'] ?? null;
+                if (!$bName) continue;
+                $bSlug = \Illuminate\Support\Str::slug($restaurant->name . ' ' . $bName);
+                $branchRecord = Restaurant::where('parent_restaurant_id', $restaurant->id)
+                    ->where(function ($q) use ($b, $bSlug) {
+                        if (!empty($b['id']) && is_numeric($b['id'])) $q->where('id', $b['id']);
+                        $q->orWhere('slug', $bSlug);
+                    })->first();
+
+                if (!$branchRecord) {
+                    $branchRecord = new Restaurant();
+                    $branchRecord->parent_restaurant_id = $restaurant->id;
+                    $branchRecord->slug = $bSlug;
+                    $branchRecord->approval_status = 'approved';
+                    $branchRecord->status = 'active';
+                    $branchRecord->city = 'Agadir';
+                }
+
+                $branchRecord->name = $bName;
+                $branchRecord->address = $b['address'] ?? $restaurant->address;
+                $branchRecord->neighborhood = $b['neighborhood'] ?? $restaurant->neighborhood;
+                $branchRecord->phone_number = $b['phone'] ?? $restaurant->phone_number;
+                $branchRecord->latitude = $b['lat'] ?? $restaurant->latitude;
+                $branchRecord->longitude = $b['lng'] ?? $restaurant->longitude;
+                $branchRecord->is_accepting_orders = $b['isOpen'] ?? true;
+                if (!empty($b['logo'])) $branchRecord->logo_path = $b['logo'];
+                $branchRecord->save();
+            }
+        }
+
+        if ($request->has('categories') && is_array($request->input('categories'))) {
+            foreach ($request->input('categories') as $catIdx => $catData) {
+                $catName = $catData['name'] ?? null;
+                if (!$catName) continue;
+                $catId = $catData['id'] ?? null;
+                $category = null;
+                if ($catId && is_numeric($catId)) {
+                    $category = \App\Models\MenuCategory::where('restaurant_id', $restaurant->id)->where('id', $catId)->first();
+                }
+                if (!$category) {
+                    $category = \App\Models\MenuCategory::where('restaurant_id', $restaurant->id)->where('name', $catName)->first();
+                }
+                if (!$category) {
+                    $category = \App\Models\MenuCategory::create([
+                        'restaurant_id' => $restaurant->id,
+                        'name' => $catName,
+                        'description' => $catData['description'] ?? '',
+                        'sort_order' => $catIdx,
+                        'is_active' => true,
+                    ]);
+                } else {
+                    $category->name = $catName;
+                    $category->sort_order = $catIdx;
+                    $category->save();
+                }
+
+                if (!empty($catData['dishes']) && is_array($catData['dishes'])) {
+                    foreach ($catData['dishes'] as $dishIdx => $dish) {
+                        $dishName = $dish['name'] ?? null;
+                        if (!$dishName) continue;
+                        $dishId = $dish['id'] ?? null;
+                        $menuItem = null;
+                        if ($dishId && is_numeric($dishId)) {
+                            $menuItem = \App\Models\MenuItem::where('restaurant_id', $restaurant->id)->where('id', $dishId)->first();
+                        }
+                        if (!$menuItem) {
+                            $menuItem = \App\Models\MenuItem::where('restaurant_id', $restaurant->id)->where('name', $dishName)->first();
+                        }
+                        $dishImage = $dish['image'] ?? null;
+                        if ($dishImage && preg_match('/^data:image\/(png|jpeg|jpg);base64,(.+)$/is', $dishImage, $mMatches)) {
+                            $mExt = (strtolower($mMatches[1]) === 'png') ? 'png' : 'jpg';
+                            $mBin = base64_decode($mMatches[2], true);
+                            if ($mBin !== false) {
+                                $mDest = base_path('../frontend/public/images/meals');
+                                if (!is_dir($mDest)) mkdir($mDest, 0755, true);
+                                $mFileName = 'dish-' . $restaurant->id . '-' . time() . '-' . $dishIdx . '.' . $mExt;
+                                file_put_contents($mDest . DIRECTORY_SEPARATOR . $mFileName, $mBin);
+                                $dishImage = '/images/meals/' . $mFileName;
+                            }
+                        }
+
+                        $dishData = [
+                            'restaurant_id' => $restaurant->id,
+                            'menu_category_id' => $category->id,
+                            'name' => $dishName,
+                            'description' => $dish['description'] ?? '',
+                            'price' => (float) ($dish['price'] ?? 0),
+                            'original_price' => !empty($dish['promoPrice']) ? (float) $dish['promoPrice'] : null,
+                            'image_path' => $dishImage ?: '/images/meals/chickentenders.png',
+                            'is_available' => isset($dish['isAvailable']) ? (bool) $dish['isAvailable'] : true,
+                            'is_popular' => !empty($dish['isPopular']),
+                            'sort_order' => $dishIdx,
+                        ];
+
+                        if (!$menuItem) {
+                            \App\Models\MenuItem::create($dishData);
+                        } else {
+                            $menuItem->update($dishData);
+                        }
+                    }
+                }
+            }
+        }
+
         $restaurant->save();
 
         $restaurant->load(['branches', 'cuisineTypes', 'schedules', 'categories.menuItems.options.values']);
@@ -177,6 +403,7 @@ class RestaurantController extends Controller
 
         return response()->json([
             'success' => true,
+            'message' => 'Restaurant mis à jour avec succès dans MySQL',
             'restaurant' => $detail,
             'data' => $detail,
         ]);
