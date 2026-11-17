@@ -666,13 +666,6 @@ export const RestaurantDashboardPage: React.FC = () => {
       const res = await fetch("/api/orders");
       if (res.ok) {
         liveList = await res.json();
-      } else {
-        const stored = localStorage.getItem("foodi_orders");
-        if (stored) {
-          liveList = JSON.parse(stored);
-        } else {
-          liveList = [];
-        }
       }
 
       setOrders(liveList);
@@ -706,36 +699,11 @@ export const RestaurantDashboardPage: React.FC = () => {
                 })
               });
             } catch {}
-
-            try {
-              const localStored = localStorage.getItem("foodi_orders");
-              if (localStored) {
-                const parsed: OrderRecord[] = JSON.parse(localStored);
-                const next = parsed.map((item) =>
-                  item.id === ord.id || (ord.token && item.token === ord.token)
-                    ? {
-                        ...item,
-                        status: "preparing" as const,
-                        statusLabel: "En cuisine"
-                      }
-                    : item
-                );
-                localStorage.setItem("foodi_orders", JSON.stringify(next));
-                window.dispatchEvent(new Event("storage"));
-              }
-            } catch {}
           }
         }
       }
     } catch {
-      try {
-        const stored = localStorage.getItem("foodi_orders");
-        if (stored) {
-          setOrders(JSON.parse(stored));
-        } else {
-          setOrders([]);
-        }
-      } catch {}
+      setOrders([]);
     }
   }, [autoAccept, currentRestaurant, playChime, showToast]);
 
@@ -743,9 +711,6 @@ export const RestaurantDashboardPage: React.FC = () => {
     fetchOrders();
     const interval = setInterval(fetchOrders, 2500);
     const handleStorage = (e: StorageEvent) => {
-      if (e.key === "foodi_orders") {
-        fetchOrders();
-      }
       if (e.key === "foodi_restaurants") {
         try {
           const loaded = JSON.parse(e.newValue || "[]");
@@ -855,19 +820,7 @@ export const RestaurantDashboardPage: React.FC = () => {
         )
       );
 
-      try {
-        const stored = localStorage.getItem("foodi_orders");
-        if (stored) {
-          const parsed: OrderRecord[] = JSON.parse(stored);
-          const next = parsed.map((item) =>
-            item.id === order.id || (order.token && item.token === order.token)
-              ? { ...item, status: newStatus, statusLabel: newLabel }
-              : item
-          );
-          localStorage.setItem("foodi_orders", JSON.stringify(next));
-          window.dispatchEvent(new Event("storage"));
-        }
-      } catch {}
+
 
       showToast(`Commande #${order.id.slice(-4)} : ${newLabel}`);
     },

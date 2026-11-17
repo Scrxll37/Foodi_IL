@@ -104,7 +104,7 @@ function setCached<T>(key: string, data: T): void {
   } catch {}
 }
 
-async function apiFetch<T>(endpoint: string, options?: RequestInit): Promise<T> {
+export async function apiFetch<T>(endpoint: string, options?: RequestInit): Promise<T> {
   const url = `${API_BASE_URL}${endpoint}`;
   const response = await fetch(url, {
     headers: {
@@ -270,16 +270,11 @@ export async function createOrder(payload: CreateOrderPayload): Promise<OrderRec
     body: JSON.stringify(payload),
   });
 
-  const orderRecord: OrderRecord = res.order || res.data || res;
-
   try {
-    const raw = localStorage.getItem("foodi_orders");
-    const current: OrderRecord[] = raw ? JSON.parse(raw) : [];
-    const updated = [orderRecord, ...current.filter((o) => o.id !== orderRecord.id && o.token !== orderRecord.token)];
-    localStorage.setItem("foodi_orders", JSON.stringify(updated));
+    localStorage.removeItem("foodi_orders");
   } catch {}
 
-  return orderRecord;
+  return res.order || res.data || res;
 }
 
 export async function trackOrder(token: string): Promise<OrderRecord> {
@@ -287,29 +282,21 @@ export async function trackOrder(token: string): Promise<OrderRecord> {
   return res.data || res.order || res;
 }
 
-export async function fetchOrders(userId?: string, phone?: string): Promise<OrderRecord[]> {
+export async function fetchOrders(userId?: string, phone?: string, email?: string): Promise<OrderRecord[]> {
   const params = new URLSearchParams();
   if (userId) params.set("customer_id", userId);
   if (phone) params.set("phone", phone);
+  if (email) params.set("email", email);
   const qs = params.toString() ? `?${params.toString()}` : "";
 
   try {
+    localStorage.removeItem("foodi_orders");
     const res = await apiFetch<any>(`/orders${qs}`);
-    const orders: OrderRecord[] = Array.isArray(res) ? res : (res.data || []);
-    if (orders.length > 0) {
-      localStorage.setItem("foodi_orders", JSON.stringify(orders));
-      return orders;
-    }
+    return Array.isArray(res) ? res : (res.data || []);
   } catch (err) {
-    console.warn("Using local orders list:", err);
+    console.warn("Could not fetch orders from db:", err);
+    return [];
   }
-
-  try {
-    const raw = localStorage.getItem("foodi_orders");
-    if (raw) return JSON.parse(raw);
-  } catch {}
-
-  return [];
 }
 
 export async function updateOrderStatus(payload: {
@@ -328,17 +315,11 @@ export async function updateOrderStatus(payload: {
     body: JSON.stringify(payload),
   });
 
-  const updated: OrderRecord = res.order || res.data || res;
   try {
-    const raw = localStorage.getItem("foodi_orders");
-    if (raw) {
-      const list: OrderRecord[] = JSON.parse(raw);
-      const replaced = list.map((o) => (o.id === updated.id || o.token === updated.token ? { ...o, ...updated } : o));
-      localStorage.setItem("foodi_orders", JSON.stringify(replaced));
-    }
+    localStorage.removeItem("foodi_orders");
   } catch {}
 
-  return updated;
+  return res.order || res.data || res;
 }
 
 export function setSessionCookie(user: any): void {
@@ -497,6 +478,9 @@ export async function apiUpdateProfile(payload: {
   phone?: string;
   phone_number?: string;
   email?: string;
+  current_email?: string;
+  new_email?: string;
+  password?: string;
 }): Promise<{ success: boolean; message?: string; user?: UserProfile }> {
   return apiFetch<{ success: boolean; message?: string; user?: UserProfile }>("/auth/profile", {
     method: "POST",

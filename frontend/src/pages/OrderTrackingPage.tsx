@@ -140,28 +140,8 @@ export const OrderTrackingPage: React.FC = () => {
       setNetworkError(true);
     }
 
-    try {
-      const raw = localStorage.getItem("foodi_orders");
-      if (raw) {
-        const localList: OrderRecord[] = JSON.parse(raw);
-        const found = localList.find((o) => o.token === token || o.id === token);
-        if (found) {
-          setOrder(found);
-          setIsValidToken(true);
-          const isAssigned =
-            found.status === "heading_to_restaurant" ||
-            found.status === "in_delivery" ||
-            found.status === "delivered";
-          setCourierAssigned(isAssigned);
-          setLoading(false);
-          return;
-        }
-      }
-    } catch {}
-
     setOrder(null);
     setIsValidToken(false);
-
     setLoading(false);
   }, [token]);
 
@@ -214,17 +194,6 @@ export const OrderTrackingPage: React.FC = () => {
     } catch (e) {
       console.warn("Could not sync status to server:", e);
     }
-
-    try {
-      const raw = localStorage.getItem("foodi_orders");
-      if (raw) {
-        const list: OrderRecord[] = JSON.parse(raw);
-        const updated = list.map((o) =>
-          o.id === order.id || o.token === order.token ? { ...o, ...patch } : o
-        );
-        localStorage.setItem("foodi_orders", JSON.stringify(updated));
-      }
-    } catch {}
   };
 
   const coords = useMemo(() => {
@@ -298,127 +267,6 @@ export const OrderTrackingPage: React.FC = () => {
     },
     []
   );
-
-  useEffect(() => {
-    const handleStorage = (e: StorageEvent) => {
-      if (e.key === "foodi_orders") {
-        try {
-          const raw = localStorage.getItem("foodi_orders");
-          if (raw) {
-            const list = JSON.parse(raw);
-            const found = list.find((o: any) => o.id === order?.id || (token && o.token === token));
-            if (found) {
-              setOrder(found);
-              if (found.courierName && found.status !== "searching_driver") {
-                setCourierAssigned(true);
-              }
-            }
-          }
-        } catch {}
-      }
-    };
-    window.addEventListener("storage", handleStorage);
-    return () => window.removeEventListener("storage", handleStorage);
-  }, [order?.id, token]);
-
-  useEffect(() => {
-    if (!order) return;
-    if (courierAssigned || (order.courierName && order.status !== "searching_driver")) return;
-    if (order.status === "delivered" || order.status === "cancelled" || order.status === "rejected") return;
-
-    const interval = setInterval(() => {
-      try {
-        const raw = localStorage.getItem("foodi_orders");
-        if (!raw) return;
-        const list = JSON.parse(raw);
-        const currentInStorage = list.find((o: any) => o.id === order.id || o.token === order.token);
-        if (!currentInStorage) return;
-
-        if (currentInStorage.courierName && currentInStorage.status !== "searching_driver") {
-          setOrder((prev) => (prev ? ({ ...prev, ...currentInStorage } as OrderRecord) : null));
-          setCourierAssigned(true);
-          setDispatchText(`${currentInStorage.courierName} a accepté la livraison !`);
-          clearInterval(interval);
-          return;
-        }
-
-        const rawCouriers = localStorage.getItem("foodi_admin_couriers_v2");
-        const allCouriers = rawCouriers ? JSON.parse(rawCouriers) : [];
-        const onlineCouriers = Array.isArray(allCouriers)
-          ? allCouriers.filter((d: any) => d.status === "active" && Boolean(d.isOnline))
-          : [];
-
-        const declinedIds: string[] = Array.isArray(currentInStorage.declinedCourierIds)
-          ? currentInStorage.declinedCourierIds
-          : [];
-
-        const availableOnline = onlineCouriers.filter((d: any) => !declinedIds.includes(d.id));
-
-        if (availableOnline.length === 0) {
-          setDispatchText("Recherche radar active à Agadir...");
-          return;
-        }
-
-        const shopLat = coords?.shop[0] || order.shopLat || 30.4215;
-        const shopLng = coords?.shop[1] || order.shopLng || -9.589;
-
-        const sorted = [...availableOnline].sort((a: any, b: any) => {
-          const dA = (a.lat - shopLat) ** 2 + (a.lng - shopLng) ** 2;
-          const dB = (b.lat - shopLat) ** 2 + (b.lng - shopLng) ** 2;
-          return dA - dB;
-        });
-
-        const targetId = currentInStorage.targetCourierId;
-        const offerAge = currentInStorage.offerCreatedAt ? Date.now() - currentInStorage.offerCreatedAt : 0;
-
-        if (targetId && offerAge > 25000) {
-          const updatedDeclined = [...declinedIds, targetId];
-          const remaining = sorted.filter((d: any) => d.id !== targetId);
-          const nextTarget = remaining[0];
-
-          const patch = {
-            declinedCourierIds: updatedDeclined,
-            targetCourierId: nextTarget ? nextTarget.id : undefined,
-            targetCourierName: nextTarget ? nextTarget.fullName : undefined,
-            offerCreatedAt: nextTarget ? Date.now() : undefined
-          };
-
-          const updatedList = list.map((o: any) =>
-            o.id === order.id || o.token === order.token ? { ...o, ...patch } : o
-          );
-          localStorage.setItem("foodi_orders", JSON.stringify(updatedList));
-          window.dispatchEvent(new Event("storage"));
-
-          if (nextTarget) {
-            setDispatchText(`Demande transmise à ${nextTarget.fullName}...`);
-          } else {
-            setDispatchText("Recherche radar active à Agadir...");
-          }
-          return;
-        }
-
-        if (!targetId && sorted.length > 0) {
-          const firstTarget = sorted[0];
-          const patch = {
-            targetCourierId: firstTarget.id,
-            targetCourierName: firstTarget.fullName,
-            offerCreatedAt: Date.now()
-          };
-
-          const updatedList = list.map((o: any) =>
-            o.id === order.id || o.token === order.token ? { ...o, ...patch } : o
-          );
-          localStorage.setItem("foodi_orders", JSON.stringify(updatedList));
-          window.dispatchEvent(new Event("storage"));
-          setDispatchText(`Demande transmise à ${firstTarget.fullName}...`);
-        } else if (targetId) {
-          setDispatchText(`Demande transmise à ${currentInStorage.targetCourierName || "un coursier"}...`);
-        }
-      } catch {}
-    }, 1500);
-
-    return () => clearInterval(interval);
-  }, [order, coords, courierAssigned]);
 
   useEffect(() => {
     if (!order) return;

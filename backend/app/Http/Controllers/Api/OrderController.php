@@ -30,27 +30,58 @@ class OrderController extends Controller
             'delivery.driver.driverProfile',
         ])->latest();
 
-        if ($customerId = $request->query('customer_id')) {
-            $query->where('customer_id', $customerId);
-        }
+        $customerId = $request->query('customer_id');
+        $phone = $request->query('phone');
+        $email = $request->query('email');
 
-        if ($phone = $request->query('phone')) {
-            $cleanPhone = preg_replace('/[^0-9]/', '', $phone);
-            $query->where(function ($q) use ($phone, $cleanPhone) {
-                $q->where('delivery_recipient_phone', $phone)
-                  ->orWhere('delivery_recipient_phone', 'like', "%{$cleanPhone}%");
+        if ($customerId || $phone || $email) {
+            $cleanPhone = $phone ? preg_replace('/[^0-9]/', '', $phone) : null;
+            $query->where(function ($q) use ($customerId, $phone, $cleanPhone, $email) {
+                if ($customerId) {
+                    $q->where('customer_id', $customerId);
+                }
+                if ($phone) {
+                    $q->orWhere('delivery_recipient_phone', $phone)
+                      ->orWhere('delivery_recipient_phone', 'like', "%{$cleanPhone}%");
+                }
+                if ($email) {
+                    $q->orWhereHas('customer', function ($cq) use ($email) {
+                        $cq->where('email', strtolower($email));
+                    });
+                }
             });
+        } elseif ($request->user()) {
+            $query->where('customer_id', $request->user()->id);
         }
 
         if ($restaurantId = $request->query('restaurant_id')) {
-            $query->where('restaurant_id', $restaurantId);
+            if (is_numeric($restaurantId)) {
+                $query->where('restaurant_id', $restaurantId);
+            } else {
+                $rId = Restaurant::where('slug', $restaurantId)->value('id');
+                if ($rId) {
+                    $query->where('restaurant_id', $rId);
+                } else {
+                    $query->where('restaurant_id', $restaurantId);
+                }
+            }
+        }
+
+        if ($driverId = $request->query('driver_id')) {
+            $query->whereHas('delivery', function ($dq) use ($driverId) {
+                $dq->where('driver_id', $driverId);
+            });
+        }
+
+        if ($request->query('available_for_driver')) {
+            $query->whereIn('status', [OrderStatus::ReadyForPickup, OrderStatus::Preparing, OrderStatus::Confirmed]);
         }
 
         if ($status = $request->query('status')) {
             $query->where('status', $status);
         }
 
-        $orders = $query->take(50)->get()->map(function (Order $order) {
+        $orders = $query->take(100)->get()->map(function (Order $order) {
             return $this->formatOrderRecord($order);
         });
 

@@ -29,13 +29,7 @@ export const OrdersPage: React.FC = () => {
   const navigate = useNavigate();
   const { user } = useApp();
 
-  const [orders, setOrders] = useState<OrderRecord[]>(() => {
-    try {
-      const raw = localStorage.getItem("foodi_orders");
-      if (raw) return JSON.parse(raw);
-    } catch {}
-    return [];
-  });
+  const [orders, setOrders] = useState<OrderRecord[]>([]);
   const [restaurants, setRestaurants] = useState<Restaurant[]>(() => {
     try {
       const cached = localStorage.getItem("foodi_cache_restaurants_all");
@@ -52,16 +46,20 @@ export const OrdersPage: React.FC = () => {
   const [copiedId, setCopiedId] = useState(false);
 
   const refreshOrders = async () => {
+    setLoading(true);
     try {
+      localStorage.removeItem("foodi_orders");
       const list = await loadOrdersFromApi(
         user?.id ? String(user.id) : undefined,
-        user?.phone || undefined
+        user?.phone || undefined,
+        user?.email || undefined
       );
-      if (list && list.length > 0) {
-        setOrders(list);
-      }
+      setOrders(list || []);
     } catch (err) {
       console.warn("Could not refresh orders from API:", err);
+      setOrders([]);
+    } finally {
+      setLoading(false);
     }
   };
 

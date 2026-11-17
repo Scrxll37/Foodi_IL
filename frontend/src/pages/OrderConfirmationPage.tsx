@@ -19,7 +19,7 @@ import {
 import { useApp } from "../context/AppContext";
 import { Restaurant } from "../types";
 import { HomeHeader } from "../components/HomeHeader";
-import { createOrder, fetchRestaurants, getStoredRestaurants } from "../services/api";
+import { createOrder, trackOrder, fetchRestaurants, getStoredRestaurants } from "../services/api";
 
 export const OrderConfirmationPage: React.FC = () => {
   const navigate = useNavigate();
@@ -219,13 +219,7 @@ export const OrderConfirmationPage: React.FC = () => {
         savedOrder = { ...newOrder, ...created };
       }
     } catch (err) {
-      console.warn("Using fallback local order storage:", err);
-      try {
-        const existingRaw = localStorage.getItem("foodi_orders");
-        const existing = existingRaw ? JSON.parse(existingRaw) : [];
-        const updated = [newOrder, ...existing.filter((o: any) => o.id !== newOrder.id && o.token !== uniqueToken)];
-        localStorage.setItem("foodi_orders", JSON.stringify(updated));
-      } catch {}
+      console.warn("Could not create order in DB:", err);
     }
 
     const autoAcceptRaw = localStorage.getItem(`foodi_auto_accept_${currentRestaurant?.id}`);
@@ -239,27 +233,15 @@ export const OrderConfirmationPage: React.FC = () => {
           setTimeout(() => {
             newOrder.status = "preparing";
             newOrder.statusLabel = "Restaurant a validé, préparation en cours";
-            try {
-              const raw = localStorage.getItem("foodi_orders");
-              if (raw) {
-                const list = JSON.parse(raw);
-                const updated = list.map((o: any) => o.id === newOrder.id ? { ...o, status: "preparing", statusLabel: "Restaurant a validé, préparation en cours" } : o);
-                localStorage.setItem("foodi_orders", JSON.stringify(updated));
-              }
-            } catch {}
             resolve();
           }, 2400);
         } else {
-          const poll = setInterval(() => {
+          const poll = setInterval(async () => {
             try {
-              const raw = localStorage.getItem("foodi_orders");
-              if (raw) {
-                const list = JSON.parse(raw);
-                const found = list.find((o: any) => o.id === newOrder.id || o.token === uniqueToken);
-                if (found && (found.status === "preparing" || found.status === "accepted" || found.status === "searching_driver")) {
-                  clearInterval(poll);
-                  resolve();
-                }
+              const found = await trackOrder(uniqueToken);
+              if (found && (found.status === "preparing" || found.status === "accepted" || found.status === "searching_driver")) {
+                clearInterval(poll);
+                resolve();
               }
             } catch {}
           }, 800);
@@ -304,70 +286,26 @@ export const OrderConfirmationPage: React.FC = () => {
       setDispatchStatusText("Recherche d'un livreur disponible à Agadir...");
     }
 
-    try {
-      const raw = localStorage.getItem("foodi_orders");
-      if (raw) {
-        const list = JSON.parse(raw);
-        const updated = list.map((o: any) => o.id === newOrder.id ? { ...o, ...newOrder } : o);
-        localStorage.setItem("foodi_orders", JSON.stringify(updated));
-        window.dispatchEvent(new Event("storage"));
-      }
-    } catch {}
-
     const waitStart = Date.now();
     let isAssigned = false;
-    let currentTargetIndex = 0;
 
-    while (Date.now() - waitStart < 7000 && !isAssigned) {
-      await new Promise((r) => setTimeout(r, 700));
+    while (Date.now() - waitStart < 5000 && !isAssigned) {
+      await new Promise((r) => setTimeout(r, 1000));
       try {
-        const raw = localStorage.getItem("foodi_orders");
-        if (raw) {
-          const list = JSON.parse(raw);
-          const found = list.find((o: any) => o.id === newOrder.id || o.token === uniqueToken);
-          if (found) {
-            if (found.courierName && found.status !== "searching_driver") {
-              isAssigned = true;
-              newOrder.courierName = found.courierName;
-              newOrder.courierId = found.courierId;
-              newOrder.courierPhone = found.courierPhone;
-              newOrder.courierPhoto = found.courierPhoto;
-              newOrder.courierVehicle = found.courierVehicle;
-              newOrder.courierLat = found.courierLat;
-              newOrder.courierLng = found.courierLng;
-              newOrder.status = found.status;
-              newOrder.statusLabel = found.statusLabel;
-              setDispatchStatusText(`${found.courierName} a accepté la livraison !`);
-              break;
-            }
-
-            if (found.declinedCourierIds && found.declinedCourierIds.length > currentTargetIndex) {
-              const freshOnline = getOnlineCouriers().filter((d: any) => !found.declinedCourierIds.includes(d.id));
-              const nextSorted = [...freshOnline].sort((a: any, b: any) => {
-                const dA = haversineDist(shopLat, shopLng, a.lat, a.lng);
-                const dB = haversineDist(shopLat, shopLng, b.lat, b.lng);
-                return dA - dB;
-              });
-
-              if (nextSorted.length > 0) {
-                currentTargetIndex = found.declinedCourierIds.length;
-                const nextTarget = nextSorted[0];
-                newOrder.targetCourierId = nextTarget.id;
-                newOrder.targetCourierName = nextTarget.fullName;
-                newOrder.offerCreatedAt = Date.now();
-                const distNext = haversineDist(shopLat, shopLng, nextTarget.lat, nextTarget.lng);
-                setDispatchStatusText(`Demande transmise à ${nextTarget.fullName} (${distNext} km)...`);
-
-                const updated = list.map((o: any) =>
-                  o.id === newOrder.id ? { ...o, targetCourierId: nextTarget.id, targetCourierName: nextTarget.fullName, offerCreatedAt: Date.now() } : o
-                );
-                localStorage.setItem("foodi_orders", JSON.stringify(updated));
-                window.dispatchEvent(new Event("storage"));
-              } else {
-                setDispatchStatusText("Recherche d'un livreur disponible à Agadir...");
-              }
-            }
-          }
+        const live = await trackOrder(uniqueToken);
+        if (live && live.courierName && live.status !== "searching_driver") {
+          isAssigned = true;
+          newOrder.courierName = live.courierName;
+          newOrder.courierId = live.courierId;
+          newOrder.courierPhone = live.courierPhone;
+          newOrder.courierPhoto = live.courierPhoto;
+          newOrder.courierVehicle = live.courierVehicle;
+          newOrder.courierLat = live.courierLat;
+          newOrder.courierLng = live.courierLng;
+          newOrder.status = live.status;
+          newOrder.statusLabel = live.statusLabel;
+          setDispatchStatusText(`${live.courierName} a accepté la livraison !`);
+          break;
         }
       } catch {}
     }

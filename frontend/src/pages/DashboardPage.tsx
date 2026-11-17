@@ -63,10 +63,11 @@ export const DashboardPage: React.FC = () => {
     navigate("/login", { replace: true });
   };
 
-  const handleSaveInfo = (e: React.FormEvent) => {
+  const handleSaveInfo = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    updateProfile({
+    await updateProfile({
+      id: user.id,
       name,
       phone
     });
@@ -85,8 +86,8 @@ export const DashboardPage: React.FC = () => {
     setIsEditingInfo(false);
   };
 
-  const handleEmailSuccess = (newEmail: string) => {
-    updateProfile({ email: newEmail });
+  const handleEmailSuccess = async (newEmail: string) => {
+    await updateProfile({ id: user.id, email: newEmail });
     setEmail(newEmail);
     setSuccessMessage(`Votre adresse e-mail a été modifiée avec succès (${newEmail}).`);
     setSavedSuccess(true);

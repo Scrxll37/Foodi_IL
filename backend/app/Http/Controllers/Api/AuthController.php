@@ -219,28 +219,78 @@ class AuthController extends Controller
     public function updateProfile(Request $request): JsonResponse
     {
         $id = $request->input('id');
-        $user = $id ? User::find($id) : null;
+        $user = null;
 
-        if (!$user && $email = $request->input('email')) {
-            $user = User::where('email', $email)->first();
+        if ($id && is_numeric($id)) {
+            $user = User::find($id);
+        }
+
+        if (!$user && $request->filled('current_email')) {
+            $user = User::where('email', strtolower(trim($request->input('current_email'))))->first();
+        }
+
+        if (!$user && $request->filled('old_email')) {
+            $user = User::where('email', strtolower(trim($request->input('old_email'))))->first();
+        }
+
+        if (!$user && $request->filled('email')) {
+            $user = User::where('email', strtolower(trim($request->input('email'))))->first();
+        }
+
+        if (!$user && $request->filled('current_phone')) {
+            $cleanP = preg_replace('/[^0-9]/', '', $request->input('current_phone'));
+            $user = User::where('phone_number', trim($request->input('current_phone')))
+                ->orWhere('phone_number', 'like', "%{$cleanP}%")
+                ->first();
+        }
+
+        if (!$user && $request->filled('phone')) {
+            $cleanP = preg_replace('/[^0-9]/', '', $request->input('phone'));
+            $user = User::where('phone_number', trim($request->input('phone')))
+                ->orWhere('phone_number', 'like', "%{$cleanP}%")
+                ->first();
+        }
+
+        if (!$user && $request->user()) {
+            $user = $request->user();
         }
 
         if (!$user) {
             return response()->json(['success' => false, 'message' => 'Utilisateur non trouvé'], 404);
         }
 
-        if ($request->has('name') && strlen(trim($request->input('name'))) >= 3) {
+        if ($request->filled('name') && strlen(trim($request->input('name'))) >= 2) {
             $user->name = trim($request->input('name'));
         }
-        if ($request->has('phone')) {
-            $user->phone_number = trim($request->input('phone'));
+
+        if ($request->filled('new_email')) {
+            $newEmail = strtolower(trim($request->input('new_email')));
+            $existing = User::where('email', $newEmail)->where('id', '!=', $user->id)->first();
+            if ($existing) {
+                return response()->json(['success' => false, 'message' => 'Cette adresse e-mail est déjà utilisée.'], 422);
+            }
+            $user->email = $newEmail;
+        } elseif ($request->filled('email')) {
+            $targetEmail = strtolower(trim($request->input('email')));
+            if ($targetEmail !== strtolower($user->email)) {
+                $existing = User::where('email', $targetEmail)->where('id', '!=', $user->id)->first();
+                if ($existing) {
+                    return response()->json(['success' => false, 'message' => 'Cette adresse e-mail est déjà utilisée.'], 422);
+                }
+                $user->email = $targetEmail;
+            }
         }
-        if ($request->has('phone_number')) {
+
+        if ($request->filled('phone')) {
+            $user->phone_number = trim($request->input('phone'));
+        } elseif ($request->filled('phone_number')) {
             $user->phone_number = trim($request->input('phone_number'));
         }
+
         if ($request->filled('password') && strlen($request->input('password')) >= 6) {
             $user->password = Hash::make($request->input('password'));
         }
+
         $user->save();
 
         return response()->json([

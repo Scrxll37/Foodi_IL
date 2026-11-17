@@ -9,6 +9,7 @@ import {
   preloadBrandAssets,
   fetchNotifications,
   markNotificationAsRead,
+  apiUpdateProfile,
 } from "../services/api";
 
 export interface CartConflictData {
@@ -32,7 +33,7 @@ interface AppContextType {
   setIsNotifOpen: (open: boolean) => void;
   user: UserProfile;
   login: (identifier: string, details?: { name?: string; phone?: string; email?: string; role?: "client" | "driver" | "restaurant" | "admin"; id?: string | number }) => void;
-  updateProfile: (data: Partial<UserProfile>) => void;
+  updateProfile: (data: Partial<UserProfile>) => Promise<void>;
   logout: () => void;
   address: UserAddress;
   saveAddress: (addr: UserAddress) => void;
@@ -406,12 +407,42 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setUser(updated);
   };
 
-  const updateProfile = (data: Partial<UserProfile>) => {
+  const updateProfile = async (data: Partial<UserProfile>) => {
     setUser((prev) => {
       const updated = { ...prev, ...data };
-      localStorage.setItem("foodi_user", JSON.stringify(updated));
+      try {
+        localStorage.setItem("foodi_user", JSON.stringify(updated));
+      } catch {}
       return updated;
     });
+
+    try {
+      const payload: any = {
+        id: user.id || data.id,
+        current_email: user.email,
+        current_phone: user.phone,
+        name: data.name ?? user.name,
+        email: data.email ?? user.email,
+        phone: data.phone ?? user.phone,
+        phone_number: data.phone ?? user.phone,
+      };
+      if (data.email && user.email && data.email !== user.email) {
+        payload.current_email = user.email;
+        payload.new_email = data.email;
+      }
+      const res = await apiUpdateProfile(payload);
+      if (res && res.user) {
+        setUser((prev) => {
+          const synced = { ...prev, ...res.user, isLoggedIn: true };
+          try {
+            localStorage.setItem("foodi_user", JSON.stringify(synced));
+          } catch {}
+          return synced;
+        });
+      }
+    } catch (err) {
+      console.warn("Could not sync profile to MySQL:", err);
+    }
   };
 
   const logout = () => {

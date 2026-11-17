@@ -53,6 +53,7 @@ import {
   Layers
 } from "lucide-react";
 import { OrderRecord, OrderStatus } from "../types";
+import { apiFetch, updateOrderStatus } from "../services/api";
 const DEFAULT_COURIER = { id: "c-fallback", fullName: "Livreur Foodi", phone: "+212 6 00 00 00 00", email: "driver@foodi.ma", status: "active", isOnline: true, lat: 30.4215, lng: -9.5982 };
 import { fetchRoadRoute, buildRouteGeometry, LatLng } from "../utils/routing";
 import { EmailChangeModal } from "../components/EmailChangeModal";
@@ -225,21 +226,18 @@ export const DriverDashboardPage: React.FC = () => {
     const courier = getMatchedCourier();
     const cId = courier?.id;
     const cName = courier?.fullName;
-    try {
-      const raw = localStorage.getItem("foodi_orders");
-      if (raw) {
-        const list: OrderRecord[] = JSON.parse(raw);
-        const ongoing = list.find((o) =>
-          ((cId && o.courierId === cId) || (cName && o.courierName === cName)) &&
-          (o.status === "heading_to_restaurant" || o.status === "in_delivery")
-        );
-        if (ongoing) {
-          setActiveOrder(ongoing);
-          if (ongoing.status === "heading_to_restaurant") setDriverState("heading_to_restaurant");
-          else if (ongoing.status === "in_delivery") setDriverState("heading_to_customer");
-        }
+    apiFetch<any>("/orders").then((res: any) => {
+      const list: OrderRecord[] = Array.isArray(res) ? res : (res?.data || []);
+      const ongoing = list.find((o) =>
+        ((cId && o.courierId === cId) || (cName && o.courierName === cName)) &&
+        (o.status === "heading_to_restaurant" || o.status === "in_delivery")
+      );
+      if (ongoing) {
+        setActiveOrder(ongoing);
+        if (ongoing.status === "heading_to_restaurant") setDriverState("heading_to_restaurant");
+        else if (ongoing.status === "in_delivery") setDriverState("heading_to_customer");
       }
-    } catch {}
+    }).catch(() => {});
   }, [getMatchedCourier]);
 
   const [routeDistance, setRouteDistance] = useState<string>("1.8 km");
@@ -683,14 +681,12 @@ export const DriverDashboardPage: React.FC = () => {
   const processedOrderIdsRef = useRef<Set<string>>(new Set());
 
   const fetchAllOrders = useCallback(async (): Promise<OrderRecord[]> => {
-    let localOrders: OrderRecord[] = [];
     try {
-      const raw = localStorage.getItem("foodi_orders");
-      if (raw) {
-        localOrders = JSON.parse(raw);
-      }
-    } catch {}
-    return localOrders;
+      const res = await apiFetch<any>("/orders");
+      return Array.isArray(res) ? res : (res?.data || []);
+    } catch {
+      return [];
+    }
   }, []);
 
   const formatOrderAsOffer = useCallback((ord: OrderRecord): OrderRecord & { remainingSeconds: number } => {
@@ -755,16 +751,8 @@ export const DriverDashboardPage: React.FC = () => {
       checkNewOrders();
     }, 2000);
 
-    const handleStorageChange = (e: StorageEvent) => {
-      if (e.key === "foodi_orders") {
-        checkNewOrders();
-      }
-    };
-    window.addEventListener("storage", handleStorageChange);
-
     return () => {
       clearInterval(interval);
-      window.removeEventListener("storage", handleStorageChange);
     };
   }, [driverState, isNavigating, checkNewOrders]);
 
@@ -784,48 +772,12 @@ export const DriverDashboardPage: React.FC = () => {
     };
 
     try {
-      const raw = localStorage.getItem("foodi_orders");
-      if (raw) {
-        const list = JSON.parse(raw);
-        const updated = list.map((o: any) =>
-          o.id === activeOrder.id || (activeOrder.token && o.token === activeOrder.token)
-            ? { ...o, ...patch }
-            : o
-        );
-        localStorage.setItem("foodi_orders", JSON.stringify(updated));
-        window.dispatchEvent(new Event("storage"));
-      }
+      await updateOrderStatus(patch);
     } catch {}
   };
 
   const handleDeclineSingleOffer = useCallback((offerId: string) => {
     declinedOrderIdsRef.current.add(offerId);
-    const courier = getMatchedCourier();
-    const cId = courier?.id;
-
-    try {
-      const raw = localStorage.getItem("foodi_orders");
-      if (raw) {
-        const list = JSON.parse(raw);
-        const updated = list.map((o: any) => {
-          if (o.id === offerId) {
-            const declined = Array.isArray(o.declinedCourierIds) ? [...o.declinedCourierIds] : [];
-            if (cId && !declined.includes(cId)) {
-              declined.push(cId);
-            }
-            return {
-              ...o,
-              declinedCourierIds: declined,
-              targetCourierId: undefined,
-              targetCourierName: undefined
-            };
-          }
-          return o;
-        });
-        localStorage.setItem("foodi_orders", JSON.stringify(updated));
-        window.dispatchEvent(new Event("storage"));
-      }
-    } catch {}
 
     setIncomingOffers((prevList) => {
       const nextList = prevList.filter((item) => item.id !== offerId);
@@ -834,7 +786,7 @@ export const DriverDashboardPage: React.FC = () => {
       }
       return nextList;
     });
-  }, [getMatchedCourier]);
+  }, []);
 
   useEffect(() => {
     if (incomingOffers.length === 0 || isNavigating) return;
@@ -876,7 +828,7 @@ export const DriverDashboardPage: React.FC = () => {
     setIsAccepting(true);
     playChime();
 
-    const patch: Partial<OrderRecord> = {
+    const patch = {
       id: offer.id,
       token: offer.token,
       status: "heading_to_restaurant",
@@ -893,17 +845,7 @@ export const DriverDashboardPage: React.FC = () => {
     };
 
     try {
-      const raw = localStorage.getItem("foodi_orders");
-      if (raw) {
-        const list = JSON.parse(raw);
-        const updated = list.map((o: any) =>
-          o.id === offer.id || (offer.token && o.token === offer.token)
-            ? { ...o, ...patch }
-            : o
-        );
-        localStorage.setItem("foodi_orders", JSON.stringify(updated));
-        window.dispatchEvent(new Event("storage"));
-      }
+      await updateOrderStatus(patch);
     } catch {}
 
     setTimeout(() => {

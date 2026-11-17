@@ -16,12 +16,7 @@ export const TestBoardPage: React.FC = () => {
         setOrders(data);
       }
     } catch {
-      try {
-        const raw = localStorage.getItem("foodi_orders");
-        if (raw) {
-          setOrders(JSON.parse(raw));
-        }
-      } catch {}
+      setOrders([]);
     } finally {
       setLoading(false);
     }
@@ -62,13 +57,13 @@ export const TestBoardPage: React.FC = () => {
     } catch {}
 
     try {
-      const raw = localStorage.getItem("foodi_orders");
+      const raw = null;
       if (raw) {
         const list: OrderRecord[] = JSON.parse(raw);
         const updated = list.map((o) =>
           o.id === targetOrder.id ? { ...o, ...patch } : o
         );
-        localStorage.setItem("foodi_orders", JSON.stringify(updated));
+
       }
     } catch {}
   };
