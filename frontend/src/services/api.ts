@@ -73,7 +73,6 @@ export interface CreateOrderPayload {
 }
 
 const CACHE_TTL_MS = 5 * 60 * 1000;
-
 const memoryCache = new Map<string, { timestamp: number; data: any }>();
 
 function getCached<T>(key: string): T | null {
@@ -81,27 +80,11 @@ function getCached<T>(key: string): T | null {
   if (mem && Date.now() - mem.timestamp < CACHE_TTL_MS) {
     return mem.data as T;
   }
-
-  try {
-    const raw = localStorage.getItem(`foodi_cache_${key}`);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (parsed && Date.now() - parsed.timestamp < CACHE_TTL_MS) {
-        memoryCache.set(key, parsed);
-        return parsed.data as T;
-      }
-    }
-  } catch {}
-
   return null;
 }
 
 function setCached<T>(key: string, data: T): void {
-  const payload = { timestamp: Date.now(), data };
-  memoryCache.set(key, payload);
-  try {
-    localStorage.setItem(`foodi_cache_${key}`, JSON.stringify(payload));
-  } catch {}
+  memoryCache.set(key, { timestamp: Date.now(), data });
 }
 
 export async function apiFetch<T>(endpoint: string, options?: RequestInit): Promise<T> {
@@ -123,7 +106,7 @@ export async function apiFetch<T>(endpoint: string, options?: RequestInit): Prom
   return response.json();
 }
 
-export async function fetchTarifs(forceRefresh = false): Promise<PlatformTarifs> {
+export async function fetchTarifs(): Promise<PlatformTarifs> {
   const cacheKey = "tarifs";
   try {
     const data = await apiFetch<PlatformTarifs>("/settings/tarifs");
@@ -139,7 +122,7 @@ export async function fetchTarifs(forceRefresh = false): Promise<PlatformTarifs>
   return DEFAULT_TARIFS;
 }
 
-export async function fetchCuisines(forceRefresh = false): Promise<CuisineType[]> {
+export async function fetchCuisines(): Promise<CuisineType[]> {
   const cacheKey = "cuisines";
   try {
     const res = await apiFetch<any>("/cuisines");
@@ -149,19 +132,14 @@ export async function fetchCuisines(forceRefresh = false): Promise<CuisineType[]
       return data;
     }
   } catch (err) {
-    console.warn("Using cached cuisines:", err);
+    console.warn("Could not fetch cuisines:", err);
   }
 
-  const cached = getCached<CuisineType[]>(cacheKey);
-  if (cached && cached.length > 0) return cached;
-
-  return [];
+  return getCached<CuisineType[]>(cacheKey) || [];
 }
 
 export function getStoredCuisines(): CuisineType[] {
-  const cached = getCached<CuisineType[]>("cuisines");
-  if (cached && cached.length > 0) return cached;
-  return [];
+  return getCached<CuisineType[]>("cuisines") || [];
 }
 
 export async function fetchRestaurants(params?: {
@@ -190,22 +168,17 @@ export async function fetchRestaurants(params?: {
       return data;
     }
   } catch (err) {
-    console.warn("Using cached restaurants:", err);
+    console.warn("Could not fetch restaurants:", err);
   }
 
-  const cached = getCached<Restaurant[]>(cacheKey);
-  if (cached && cached.length > 0) return cached;
-
-  return [];
+  return getCached<Restaurant[]>(cacheKey) || [];
 }
 
 export function getStoredRestaurants(): Restaurant[] {
-  const cached = getCached<Restaurant[]>("restaurants_all");
-  if (cached && cached.length > 0) return cached;
-  return [];
+  return getCached<Restaurant[]>("restaurants_all") || [];
 }
 
-export async function fetchRestaurant(idOrSlug: string, forceRefresh = false): Promise<Restaurant | null> {
+export async function fetchRestaurant(idOrSlug: string): Promise<Restaurant | null> {
   const cacheKey = `restaurant_${idOrSlug}`;
 
   try {
@@ -216,7 +189,7 @@ export async function fetchRestaurant(idOrSlug: string, forceRefresh = false): P
       return data;
     }
   } catch (err) {
-    console.warn("Using cached restaurant detail:", err);
+    console.warn("Could not fetch restaurant detail:", err);
   }
 
   const cached = getCached<Restaurant>(cacheKey);
@@ -239,21 +212,11 @@ export function getStoredRestaurant(idOrSlug: string): Restaurant | null {
 export async function fetchCustomerAddresses(): Promise<UserAddress[]> {
   try {
     const res = await apiFetch<any>("/customer/addresses");
-    const data = Array.isArray(res) ? res : (res.data || []);
-    if (data.length > 0) {
-      localStorage.setItem("foodi_saved_addresses", JSON.stringify(data));
-      return data;
-    }
+    return Array.isArray(res) ? res : (res.data || []);
   } catch (err) {
-    console.warn("Using local cached addresses:", err);
+    console.warn("Could not fetch customer addresses:", err);
+    return [];
   }
-
-  try {
-    const stored = localStorage.getItem("foodi_saved_addresses");
-    if (stored) return JSON.parse(stored);
-  } catch {}
-
-  return [];
 }
 
 export async function saveCustomerAddress(address: Partial<UserAddress>): Promise<UserAddress> {
@@ -269,28 +232,29 @@ export async function createOrder(payload: CreateOrderPayload): Promise<OrderRec
     method: "POST",
     body: JSON.stringify(payload),
   });
-
-  try {
-    localStorage.removeItem("foodi_orders");
-  } catch {}
-
   return res.order || res.data || res;
 }
 
-export async function trackOrder(token: string): Promise<OrderRecord> {
+export async function trackOrder(token: string): Promise<OrderRecord & { order_number?: string }> {
   const res = await apiFetch<any>(`/orders/track/${token}`);
   return res.data || res.order || res;
 }
 
-export async function fetchOrders(userId?: string, phone?: string, email?: string): Promise<OrderRecord[]> {
+export async function fetchOrders(
+  userId?: string,
+  phone?: string,
+  email?: string,
+  scope?: { restaurantId?: string | number | null; branchId?: string | number | null }
+): Promise<OrderRecord[]> {
   const params = new URLSearchParams();
   if (userId) params.set("customer_id", userId);
   if (phone) params.set("phone", phone);
   if (email) params.set("email", email);
+  if (scope?.restaurantId) params.set("restaurant_id", String(scope.restaurantId));
+  if (scope?.branchId) params.set("branch_id", String(scope.branchId));
   const qs = params.toString() ? `?${params.toString()}` : "";
 
   try {
-    localStorage.removeItem("foodi_orders");
     const res = await apiFetch<any>(`/orders${qs}`);
     return Array.isArray(res) ? res : (res.data || []);
   } catch (err) {
@@ -303,6 +267,7 @@ export async function updateOrderStatus(payload: {
   id?: string;
   token?: string;
   status: string;
+  actorId?: string | number;
   courierId?: string | number;
   courierName?: string;
   courierPhone?: string;
@@ -314,12 +279,87 @@ export async function updateOrderStatus(payload: {
     method: "POST",
     body: JSON.stringify(payload),
   });
-
-  try {
-    localStorage.removeItem("foodi_orders");
-  } catch {}
-
   return res.order || res.data || res;
+}
+
+export async function discardOrder(token: string): Promise<void> {
+  try {
+    await apiFetch("/orders/discard", {
+      method: "POST",
+      body: JSON.stringify({ token }),
+    });
+  } catch {
+   }
+}
+
+export async function updateDriverLocation(payload: {
+  user_id: string | number;
+  lat: number;
+  lng: number;
+}): Promise<{ success: boolean }> {
+  return apiFetch<{ success: boolean }>("/driver/location", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function fetchDriverOffers(userId: string | number): Promise<{
+  success: boolean;
+  activeOrder: any | null;
+  offeredOrder: any | null;
+}> {
+  return apiFetch(`/driver/offers?user_id=${encodeURIComponent(userId)}`);
+}
+
+export async function acceptDriverOffer(
+  orderId: string | number,
+  userId: string | number
+): Promise<{ success: boolean; message?: string; order?: any }> {
+  return apiFetch(`/driver/offers/${orderId}/accept`, {
+    method: "POST",
+    body: JSON.stringify({ user_id: userId }),
+  });
+}
+
+export async function declineDriverOffer(
+  orderId: string | number,
+  userId: string | number
+): Promise<{ success: boolean }> {
+  return apiFetch(`/driver/offers/${orderId}/decline`, {
+    method: "POST",
+    body: JSON.stringify({ user_id: userId }),
+  });
+}
+
+export async function markDriverArrivedRestaurant(
+  orderId: string | number,
+  userId: string | number
+): Promise<{ success: boolean }> {
+  return apiFetch(`/driver/orders/${orderId}/arrive`, {
+    method: "POST",
+    body: JSON.stringify({ user_id: userId }),
+  });
+}
+
+export async function verifyPickupCodeAndCollect(
+  orderId: string | number,
+  userId: string | number,
+  pickupCode: string
+): Promise<{ success: boolean; message?: string; order?: any }> {
+  return apiFetch(`/driver/orders/${orderId}/pickup`, {
+    method: "POST",
+    body: JSON.stringify({ user_id: userId, pickup_code: pickupCode }),
+  });
+}
+
+export async function completeDriverDelivery(
+  orderId: string | number,
+  userId: string | number
+): Promise<{ success: boolean }> {
+  return apiFetch(`/driver/orders/${orderId}/deliver`, {
+    method: "POST",
+    body: JSON.stringify({ user_id: userId }),
+  });
 }
 
 export function setSessionCookie(user: any): void {
@@ -342,6 +382,26 @@ export function getSessionCookie(): any | null {
 export function clearSessionCookie(): void {
   if (typeof document === "undefined") return;
   document.cookie = "foodi_session=; path=/; max-age=0";
+}
+
+export interface HomeDataResponse {
+  cuisines: CuisineType[];
+  restaurants: Restaurant[];
+  budgetMeals: BudgetMeal[];
+}
+
+export async function fetchHomeData(): Promise<HomeDataResponse> {
+  const [cuisines, restaurants, budgetRes] = await Promise.all([
+    fetchCuisines(),
+    fetchRestaurants(),
+    fetchBudgetMeals(),
+  ]);
+
+  return {
+    cuisines,
+    restaurants,
+    budgetMeals: budgetRes?.meals || [],
+  };
 }
 
 export function preloadBrandAssets(): void {
@@ -415,10 +475,7 @@ export async function fetchBudgetMeals(): Promise<BudgetMealsResponse> {
     console.warn("Error fetching budget meals from API:", err);
   }
 
-  const cached = getCached<BudgetMealsResponse>(cacheKey);
-  if (cached && cached.meals) return cached;
-
-  return { status: "fallback", meals: [], total: 0 };
+  return getCached<BudgetMealsResponse>(cacheKey) || { status: "fallback", meals: [], total: 0 };
 }
 
 export function getStoredBudgetMeals(): BudgetMealsResponse | null {
@@ -447,11 +504,10 @@ export async function apiLogin(payload: {
   phone?: string;
   password?: string;
 }): Promise<AuthResponse> {
-  const res = await apiFetch<AuthResponse>("/auth/login", {
+  return apiFetch<AuthResponse>("/auth/login", {
     method: "POST",
     body: JSON.stringify(payload),
   });
-  return res;
 }
 
 export async function apiRegister(payload: {
@@ -460,11 +516,10 @@ export async function apiRegister(payload: {
   phone?: string;
   password?: string;
 }): Promise<AuthResponse> {
-  const res = await apiFetch<AuthResponse>("/auth/register", {
+  return apiFetch<AuthResponse>("/auth/register", {
     method: "POST",
     body: JSON.stringify(payload),
   });
-  return res;
 }
 
 export async function apiGetProfile(id?: string | number): Promise<{ success: boolean; user: UserProfile }> {
@@ -492,20 +547,11 @@ export async function fetchNotifications(userId?: string | number): Promise<Food
   const qs = userId ? `?user_id=${encodeURIComponent(userId)}` : "";
   try {
     const res = await apiFetch<FoodiNotification[]>(`/notifications${qs}`);
-    if (Array.isArray(res) && res.length > 0) {
-      localStorage.setItem("foodi_notifications", JSON.stringify(res));
-      return res;
-    }
+    return Array.isArray(res) ? res : [];
   } catch (err) {
     console.warn("Could not fetch notifications from MySQL:", err);
+    return [];
   }
-
-  try {
-    const raw = localStorage.getItem("foodi_notifications");
-    if (raw) return JSON.parse(raw);
-  } catch {}
-
-  return [];
 }
 
 export async function markNotificationAsRead(
@@ -629,4 +675,110 @@ export async function checkApplicationStatus(userId: string | number): Promise<A
       restaurantData: null,
     };
   }
+}
+
+export async function saveRestaurant(restaurant: Partial<Restaurant>): Promise<Restaurant> {
+  const endpoint = restaurant.id ? `/restaurants/${restaurant.id}` : "/restaurants";
+  const res = await apiFetch<any>(endpoint, {
+    method: restaurant.id ? "PUT" : "POST",
+    body: JSON.stringify(restaurant),
+  });
+  memoryCache.delete("restaurants_all");
+  if (restaurant.id) memoryCache.delete(`restaurant_${restaurant.id}`);
+  if (restaurant.slug) memoryCache.delete(`restaurant_${restaurant.slug}`);
+  return res.data || res.restaurant || res;
+}
+
+export async function uploadFile(file: File): Promise<string | null> {
+  try {
+    const formData = new FormData();
+    formData.append("file", file);
+    const response = await fetch(`${API_BASE_URL}/upload`, {
+      method: "POST",
+      body: formData,
+    });
+    if (!response.ok) return null;
+    const data = await response.json();
+    return data.url || data.path || data.file_path || null;
+  } catch (err) {
+    console.warn("File upload failed:", err);
+    return null;
+  }
+}
+export async function createMenuItemApi(
+  restaurantId: string | number,
+  payload: {
+    name: string;
+    price: number;
+    category?: string;
+    description?: string;
+    image?: string;
+  }
+): Promise<any> {
+  const res = await apiFetch<any>(`/restaurants/${encodeURIComponent(String(restaurantId))}/menu`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+  memoryCache.delete("restaurants_all");
+  memoryCache.delete(`restaurant_${restaurantId}`);
+  return res.data || res.item || res;
+}
+
+export async function updateMenuItemApi(
+  restaurantId: string | number,
+  dishId: string | number,
+  payload: {
+    name: string;
+    price: number;
+    category?: string;
+    description?: string;
+    image?: string;
+  }
+): Promise<any> {
+  const res = await apiFetch<any>(
+    `/restaurants/${encodeURIComponent(String(restaurantId))}/menu/${encodeURIComponent(String(dishId))}`,
+    {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }
+  );
+  memoryCache.delete("restaurants_all");
+  memoryCache.delete(`restaurant_${restaurantId}`);
+  return res.data || res.item || res;
+}
+
+export async function deleteMenuItemApi(
+  restaurantId: string | number,
+  dishId: string | number
+): Promise<{ success: boolean }> {
+  const res = await apiFetch<{ success: boolean }>(
+    `/restaurants/${encodeURIComponent(String(restaurantId))}/menu/${encodeURIComponent(String(dishId))}`,
+    {
+      method: "DELETE",
+    }
+  );
+  memoryCache.delete("restaurants_all");
+  memoryCache.delete(`restaurant_${restaurantId}`);
+  return res;
+}
+
+export async function updateRestaurantProfileApi(
+  restaurantOrBranchId: string | number,
+  payload: {
+    name?: string;
+    neighborhood?: string;
+    address?: string;
+    phone?: string;
+    isOpen?: boolean;
+    autoAcceptOrders?: boolean;
+    estimatedPrepTime?: number;
+  }
+): Promise<any> {
+  const res = await apiFetch<any>(`/restaurants/${encodeURIComponent(String(restaurantOrBranchId))}`, {
+    method: "PUT",
+    body: JSON.stringify(payload),
+  });
+  memoryCache.delete("restaurants_all");
+  memoryCache.delete(`restaurant_${restaurantOrBranchId}`);
+  return res.data || res.restaurant || res;
 }

@@ -21,8 +21,7 @@ export const RegisterPage: React.FC = () => {
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [agreed, setAgreed] = useState(true);
-  const [captchaVerified, setCaptchaVerified] = useState(false);
-  const [captchaLoading, setCaptchaLoading] = useState(false);
+  const [honeypot, setHoneypot] = useState("");
   const [clientErrors, setClientErrors] = useState<Record<string, string>>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -84,41 +83,29 @@ export const RegisterPage: React.FC = () => {
     }
   };
 
-  const handleTriggerCaptcha = () => {
-    if (captchaVerified || captchaLoading) return;
-    setCaptchaLoading(true);
-    setTimeout(() => {
-      setCaptchaLoading(false);
-      setCaptchaVerified(true);
-      setClientErrors((prev) => ({ ...prev, captcha: "" }));
-    }, 450);
-  };
-
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isSubmitting) return;
-
-    if (!captchaVerified) {
-      setClientErrors((prev) => ({ ...prev, captcha: "Veuillez valider le contrôle de sécurité Foodi Shield." }));
-      return;
-    }
+    if (isSubmitting || honeypot) return;
 
     if (!agreed) {
-      setClientErrors((prev) => ({ ...prev, agreed: "Veuillez accepter les conditions d'utilisation." }));
+      setClientErrors((prev) => ({
+        ...prev,
+        agreed: "Veuillez accepter les conditions d'utilisation."
+      }));
       return;
     }
 
     setIsSubmitting(true);
-    setClientErrors((prev) => ({ ...prev, general: "" }));
+    setClientErrors({});
 
     const fullPhone = `${countryCode} ${phone.trim()}`;
 
     try {
-      const res = await apiRegister({
+      const res: any = await apiRegister({
         name: name.trim(),
         email: email.trim(),
         phone: fullPhone,
-        password: password,
+        password
       });
 
       if (res.success && res.user) {
@@ -127,20 +114,29 @@ export const RegisterPage: React.FC = () => {
           name: res.user.name,
           email: res.user.email,
           phone: res.user.phone || fullPhone,
-          role: "client",
+          role: res.user.role || "client"
         });
-        navigate("/myaddress?complete=1", { replace: true });
+
+        const nextUrl =
+          redirectPath && redirectPath !== "/"
+            ? `/myaddress?complete=1&redirect=${encodeURIComponent(redirectPath)}`
+            : "/myaddress?complete=1";
+        navigate(nextUrl, { replace: true });
       } else {
-        setClientErrors((prev) => ({
-          ...prev,
-          general: res.message || "Impossible de créer le compte. Veuillez vérifier vos informations.",
-        }));
+        const mappedErrors: Record<string, string> = {};
+        if (res.errors && typeof res.errors === "object") {
+          for (const [key, val] of Object.entries(res.errors)) {
+            mappedErrors[key] = Array.isArray(val) ? String(val[0]) : String(val);
+          }
+        }
+        mappedErrors.general =
+          res.message || "Impossible de créer le compte. Veuillez vérifier vos informations.";
+        setClientErrors(mappedErrors);
       }
     } catch (err: any) {
-      setClientErrors((prev) => ({
-        ...prev,
-        general: err?.message || "Erreur de connexion au serveur. Veuillez réessayer.",
-      }));
+      setClientErrors({
+        general: err?.message || "Erreur de connexion au serveur. Veuillez réessayer."
+      });
     } finally {
       setIsSubmitting(false);
     }
@@ -196,11 +192,10 @@ export const RegisterPage: React.FC = () => {
         <div className="auth-slide-in">
           <div className="auth-header">
             <h1 className="auth-title">
-              Créer un compte <i className="fa-solid fa-user-plus" style={{ color: "#F25C05", marginLeft: "6px" }} />
+              Créer un compte{" "}
+              <i className="fa-solid fa-user-plus" style={{ color: "#F25C05", marginLeft: "6px" }} />
             </h1>
-            <p className="auth-subtitle">
-              Étape 1 : Vos coordonnées de profil
-            </p>
+            <p className="auth-subtitle">Étape 1 : Vos coordonnées de profil</p>
           </div>
 
           <div className="auth-form">
@@ -225,7 +220,7 @@ export const RegisterPage: React.FC = () => {
                     setName(e.target.value);
                     if (clientErrors.name) setClientErrors((prev) => ({ ...prev, name: "" }));
                   }}
-                  placeholder="Ex. Youssef Bennani"
+                  placeholder="Nom et prénom"
                   className="auth-input-element"
                 />
               </div>
@@ -290,9 +285,7 @@ export const RegisterPage: React.FC = () => {
             </div>
 
             <div className="auth-field-group">
-              <label className="auth-label">
-                Numéro de téléphone
-              </label>
+              <label className="auth-label">Numéro de téléphone</label>
               <PhoneCountryInput
                 countryCode={countryCode}
                 onCountryCodeChange={(code) => {
@@ -341,11 +334,10 @@ export const RegisterPage: React.FC = () => {
         <div className="auth-slide-in">
           <div className="auth-header">
             <h1 className="auth-title">
-              Sécurité du compte <i className="fa-solid fa-lock" style={{ color: "#F25C05", marginLeft: "6px" }} />
+              Sécurité du compte{" "}
+              <i className="fa-solid fa-lock" style={{ color: "#F25C05", marginLeft: "6px" }} />
             </h1>
-            <p className="auth-subtitle">
-              Étape 2 : Votre mot de passe de connexion
-            </p>
+            <p className="auth-subtitle">Étape 2 : Votre mot de passe de connexion</p>
           </div>
 
           <div className="auth-form">
@@ -368,7 +360,8 @@ export const RegisterPage: React.FC = () => {
                   value={password}
                   onChange={(e) => {
                     setPassword(e.target.value);
-                    if (clientErrors.password) setClientErrors((prev) => ({ ...prev, password: "" }));
+                    if (clientErrors.password)
+                      setClientErrors((prev) => ({ ...prev, password: "" }));
                   }}
                   placeholder="Au moins 6 caractères"
                   className="auth-input-element has-right-toggle"
@@ -482,22 +475,38 @@ export const RegisterPage: React.FC = () => {
         <div className="auth-slide-in">
           <div className="auth-header">
             <h1 className="auth-title">
-              Confirmation <i className="fa-solid fa-paper-plane" style={{ color: "#F25C05", marginLeft: "6px" }} />
+              Confirmation{" "}
+              <i className="fa-solid fa-paper-plane" style={{ color: "#F25C05", marginLeft: "6px" }} />
             </h1>
-            <p className="auth-subtitle">
-              Étape 3 : Vérifiez vos informations et confirmez
-            </p>
+            <p className="auth-subtitle">Étape 3 : Vérifiez vos informations et confirmez</p>
           </div>
 
           <form onSubmit={handleSubmit} className="auth-form">
+            <input
+              type="text"
+              name="website"
+              tabIndex={-1}
+              autoComplete="off"
+              value={honeypot}
+              onChange={(e) => setHoneypot(e.target.value)}
+              style={{ position: "absolute", left: "-9999px", opacity: 0 }}
+              aria-hidden="true"
+            />
+
             <div className="auth-summary-card">
               <div className="auth-summary-row">
                 <span className="auth-summary-key">Nom complet</span>
-                <span className="auth-summary-val">{name}</span>
+                <span className="auth-summary-val">{name.trim()}</span>
               </div>
               <div className="auth-summary-row">
                 <span className="auth-summary-key">Adresse email</span>
-                <span className="auth-summary-val">{email}</span>
+                <span className="auth-summary-val">{email.trim()}</span>
+              </div>
+              <div className="auth-summary-row">
+                <span className="auth-summary-key">Téléphone</span>
+                <span className="auth-summary-val">
+                  {countryCode} {phone.trim()}
+                </span>
               </div>
               <div className="auth-summary-row">
                 <span className="auth-summary-key">Mot de passe</span>
@@ -506,89 +515,6 @@ export const RegisterPage: React.FC = () => {
                 </span>
               </div>
             </div>
-
-            <div
-              style={{
-                padding: "12px 16px",
-                borderRadius: "14px",
-                backgroundColor: "#F9FAFB",
-                border: captchaVerified
-                  ? "1.5px solid #10B981"
-                  : clientErrors.captcha
-                  ? "1.5px solid #EF4444"
-                  : "1.5px solid #E5E7EB",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                cursor: captchaVerified ? "default" : "pointer",
-                transition: "all 0.2s ease",
-                userSelect: "none"
-              }}
-              onClick={handleTriggerCaptcha}
-            >
-              <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
-                <div
-                  style={{
-                    width: "26px",
-                    height: "26px",
-                    borderRadius: "6px",
-                    border: captchaVerified
-                      ? "2px solid #10B981"
-                      : clientErrors.captcha
-                      ? "2px solid #EF4444"
-                      : "2px solid #D1D5DB",
-                    backgroundColor: captchaVerified ? "#10B981" : "#FFFFFF",
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    transition: "all 0.2s ease"
-                  }}
-                >
-                  {captchaLoading ? (
-                    <i className="fa-solid fa-spinner fa-spin" style={{ color: "#F25C05", fontSize: "13px" }} />
-                  ) : captchaVerified ? (
-                    <i className="fa-solid fa-check" style={{ color: "#FFFFFF", fontSize: "13px" }} />
-                  ) : null}
-                </div>
-                <span
-                  style={{
-                    fontSize: "0.8125rem",
-                    fontWeight: 600,
-                    color: captchaVerified ? "#065F46" : clientErrors.captcha ? "#EF4444" : "#374151"
-                  }}
-                >
-                  {captchaVerified
-                    ? "Vérification humaine réussie"
-                    : "Je ne suis pas un robot (Cliquez pour valider)"}
-                </span>
-              </div>
-
-              <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", opacity: 0.6 }}>
-                <i
-                  className="fa-solid fa-shield-halved"
-                  style={{ fontSize: "18px", color: captchaVerified ? "#10B981" : "#6B7280" }}
-                />
-                <span style={{ fontSize: "9px", fontWeight: 600, color: "#6B7280", letterSpacing: "0.5px" }}>
-                  Foodi Shield
-                </span>
-              </div>
-            </div>
-            {clientErrors.captcha && (
-              <p
-                style={{
-                  marginTop: "4px",
-                  fontSize: "0.75rem",
-                  color: "#EF4444",
-                  fontWeight: 600,
-                  display: "flex",
-                  alignItems: "center",
-                  gap: "5px"
-                }}
-              >
-                <i className="fa-solid fa-circle-exclamation" />
-                <span>{clientErrors.captcha}</span>
-              </p>
-            )}
 
             <div className="auth-checkbox-row" style={{ marginTop: "14px" }}>
               <div
@@ -642,7 +568,7 @@ export const RegisterPage: React.FC = () => {
                   fontWeight: 700,
                   display: "flex",
                   alignItems: "center",
-                  gap: "8px",
+                  gap: "8px"
                 }}
               >
                 <i className="fa-solid fa-circle-exclamation" />
@@ -662,12 +588,12 @@ export const RegisterPage: React.FC = () => {
               </button>
               <button
                 type="submit"
-                disabled={isSubmitting || !agreed || !captchaVerified}
+                disabled={isSubmitting || !agreed}
                 className="auth-action-btn"
                 style={{
                   flex: 2,
-                  opacity: agreed && captchaVerified ? 1 : 0.6,
-                  cursor: agreed && captchaVerified ? "pointer" : "not-allowed"
+                  opacity: agreed ? 1 : 0.6,
+                  cursor: agreed ? "pointer" : "not-allowed"
                 }}
               >
                 <span>{isSubmitting ? "Création en cours..." : "Confirmer mon compte"}</span>

@@ -1,6 +1,7 @@
 import React from "react";
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-router-dom";
 import { AppProvider, useApp } from "./context/AppContext";
+import { UserRole } from "./types";
 import { HomePage } from "./pages/HomePage";
 import { RestaurantsPage } from "./pages/RestaurantsPage";
 import { RestaurantDetailPage } from "./pages/RestaurantDetailPage";
@@ -11,7 +12,6 @@ import { DashboardPage } from "./pages/DashboardPage";
 import { OrdersPage } from "./pages/OrdersPage";
 import { OrderConfirmationPage } from "./pages/OrderConfirmationPage";
 import { OrderTrackingPage } from "./pages/OrderTrackingPage";
-import { TestBoardPage } from "./pages/TestBoardPage";
 import { DriverDashboardPage } from "./pages/DriverDashboardPage";
 import { RestaurantDashboardPage } from "./pages/RestaurantDashboardPage";
 import { AdminDashboardPage } from "./pages/AdminDashboardPage";
@@ -22,16 +22,83 @@ import { CartDrawer } from "./components/CartDrawer";
 import { NotificationDrawer } from "./components/NotificationDrawer";
 import { ScrollToTop } from "./components/ScrollToTop";
 
-const ProtectedRoute: React.FC<{ children: React.ReactElement }> = ({ children }) => {
+const getHomeForRole = (role: UserRole): string => {
+  switch (role) {
+    case "driver":
+      return "/driver";
+    case "restaurant":
+      return "/restaurant-dashboard";
+    case "admin":
+      return "/admin";
+    default:
+      return "/";
+  }
+};
+
+interface RoleRouteProps {
+  children: React.ReactElement;
+  allowedRoles: Array<UserRole | "guest">;
+  requireAuth?: boolean;
+}
+
+const RoleRoute: React.FC<RoleRouteProps> = ({
+  children,
+  allowedRoles,
+  requireAuth = true,
+}) => {
   const { user } = useApp();
   const location = useLocation();
 
-  if (!user.isLoggedIn) {
+  if (requireAuth && !user.isLoggedIn) {
     const redirectTarget = encodeURIComponent(location.pathname + location.search);
     return <Navigate to={`/login?redirect=${redirectTarget}`} replace />;
   }
 
+  const currentRole: UserRole | "guest" = user.isLoggedIn ? user.role : "guest";
+
+  // Allow admin to preview a restaurant storefront via ?preview=1
+  const isAdminPreview =
+    user.isLoggedIn &&
+    user.role === "admin" &&
+    location.pathname.startsWith("/restaurants/") &&
+    new URLSearchParams(location.search).get("preview") === "1";
+
+  if (isAdminPreview) {
+    return children;
+  }
+
+  if (!allowedRoles.includes(currentRole)) {
+    return <Navigate to={user.isLoggedIn ? getHomeForRole(user.role) : "/login"} replace />;
+  }
+
   return children;
+};
+
+const GuestOnlyRoute: React.FC<{ children: React.ReactElement }> = ({ children }) => {
+  const { user } = useApp();
+  if (user.isLoggedIn) {
+    return <Navigate to={getHomeForRole(user.role)} replace />;
+  }
+  return children;
+};
+
+const RoleFallbackRedirect: React.FC = () => {
+  const { user } = useApp();
+  return <Navigate to={user.isLoggedIn ? getHomeForRole(user.role) : "/"} replace />;
+};
+
+const CustomerOnlyOverlays: React.FC = () => {
+  const { user } = useApp();
+  if (user.isLoggedIn && user.role !== "client") {
+    return <NotificationDrawer />;
+  }
+  return (
+    <>
+      <ConflictModal />
+      <CartDrawer />
+      <NotificationDrawer />
+    </>
+  );
 };
 
 export const App: React.FC = () => {
@@ -39,204 +106,234 @@ export const App: React.FC = () => {
     <AppProvider>
       <BrowserRouter>
         <ScrollToTop />
-        <ConflictModal />
-        <CartDrawer />
-        <NotificationDrawer />
+        <CustomerOnlyOverlays />
         <Routes>
-          <Route path="/" element={<HomePage />} />
-          <Route path="/login" element={<LoginPage />} />
-          <Route path="/register" element={<RegisterPage />} />
+          {/* Storefront Landing: Guests & Clients only (Drivers/Managers/Admins redirect to their own dashboard) */}
+          <Route
+            path="/"
+            element={
+              <RoleRoute allowedRoles={["guest", "client"]} requireAuth={false}>
+                <HomePage />
+              </RoleRoute>
+            }
+          />
 
+          {/* Auth Pages: Guests only */}
+          <Route
+            path="/login"
+            element={
+              <GuestOnlyRoute>
+                <LoginPage />
+              </GuestOnlyRoute>
+            }
+          />
+          <Route
+            path="/register"
+            element={
+              <GuestOnlyRoute>
+                <RegisterPage />
+              </GuestOnlyRoute>
+            }
+          />
+
+          {/* Partner & Courier Application Pages: Clients only */}
           <Route
             path="/postuler-coursier"
             element={
-              <ProtectedRoute>
+              <RoleRoute allowedRoles={["client"]}>
                 <DriverApplyPage />
-              </ProtectedRoute>
+              </RoleRoute>
             }
           />
           <Route
             path="/apply-driver"
             element={
-              <ProtectedRoute>
+              <RoleRoute allowedRoles={["client"]}>
                 <DriverApplyPage />
-              </ProtectedRoute>
+              </RoleRoute>
             }
           />
           <Route
             path="/devenir-partenaire"
             element={
-              <ProtectedRoute>
+              <RoleRoute allowedRoles={["client"]}>
                 <RestaurantApplyPage />
-              </ProtectedRoute>
+              </RoleRoute>
             }
           />
           <Route
             path="/apply-restaurant"
             element={
-              <ProtectedRoute>
+              <RoleRoute allowedRoles={["client"]}>
                 <RestaurantApplyPage />
-              </ProtectedRoute>
+              </RoleRoute>
             }
           />
 
+          {/* Client Ordering, Browsing, Address & Tracking Pages */}
           <Route
             path="/restaurants"
             element={
-              <ProtectedRoute>
+              <RoleRoute allowedRoles={["client"]}>
                 <RestaurantsPage />
-              </ProtectedRoute>
+              </RoleRoute>
             }
           />
           <Route
             path="/restaurants/:slug"
             element={
-              <ProtectedRoute>
+              <RoleRoute allowedRoles={["client"]}>
                 <RestaurantDetailPage />
-              </ProtectedRoute>
+              </RoleRoute>
             }
           />
           <Route
             path="/myaddress"
             element={
-              <ProtectedRoute>
+              <RoleRoute allowedRoles={["client"]}>
                 <MyAddressPage />
-              </ProtectedRoute>
+              </RoleRoute>
             }
           />
           <Route
             path="/orders"
             element={
-              <ProtectedRoute>
+              <RoleRoute allowedRoles={["client"]}>
                 <OrdersPage />
-              </ProtectedRoute>
+              </RoleRoute>
             }
           />
           <Route
             path="/my-orders"
             element={
-              <ProtectedRoute>
+              <RoleRoute allowedRoles={["client"]}>
                 <OrdersPage />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/dashboard"
-            element={
-              <ProtectedRoute>
-                <DashboardPage />
-              </ProtectedRoute>
+              </RoleRoute>
             }
           />
           <Route
             path="/order-confirmation"
             element={
-              <ProtectedRoute>
+              <RoleRoute allowedRoles={["client"]}>
                 <OrderConfirmationPage />
-              </ProtectedRoute>
+              </RoleRoute>
             }
           />
           <Route
             path="/track/:token"
             element={
-              <ProtectedRoute>
+              <RoleRoute allowedRoles={["client"]}>
                 <OrderTrackingPage />
-              </ProtectedRoute>
+              </RoleRoute>
             }
           />
 
-          <Route path="/test" element={<TestBoardPage />} />
-          <Route path="/test-board" element={<TestBoardPage />} />
+          {/* Account Profile Page (All Authenticated Roles) */}
+          <Route
+            path="/dashboard"
+            element={
+              <RoleRoute allowedRoles={["client", "driver", "restaurant", "admin"]}>
+                <DashboardPage />
+              </RoleRoute>
+            }
+          />
+
+          {/* Driver / Courier Exclusive Routes */}
           <Route
             path="/driver"
             element={
-              <ProtectedRoute>
+              <RoleRoute allowedRoles={["driver"]}>
                 <DriverDashboardPage />
-              </ProtectedRoute>
+              </RoleRoute>
             }
           />
           <Route
             path="/courier"
             element={
-              <ProtectedRoute>
+              <RoleRoute allowedRoles={["driver"]}>
                 <DriverDashboardPage />
-              </ProtectedRoute>
+              </RoleRoute>
             }
           />
+
+          {/* Restaurant Manager Exclusive Routes */}
           <Route
             path="/restaurant"
             element={
-              <ProtectedRoute>
+              <RoleRoute allowedRoles={["restaurant"]}>
                 <RestaurantDashboardPage />
-              </ProtectedRoute>
+              </RoleRoute>
             }
           />
           <Route
             path="/restaurant/dashboard"
             element={
-              <ProtectedRoute>
+              <RoleRoute allowedRoles={["restaurant"]}>
                 <RestaurantDashboardPage />
-              </ProtectedRoute>
+              </RoleRoute>
             }
           />
           <Route
             path="/restaurant-dashboard"
             element={
-              <ProtectedRoute>
+              <RoleRoute allowedRoles={["restaurant"]}>
                 <RestaurantDashboardPage />
-              </ProtectedRoute>
+              </RoleRoute>
             }
           />
           <Route
             path="/partner"
             element={
-              <ProtectedRoute>
+              <RoleRoute allowedRoles={["restaurant"]}>
                 <RestaurantDashboardPage />
-              </ProtectedRoute>
+              </RoleRoute>
             }
           />
+
+          {/* Admin Exclusive Routes */}
           <Route
             path="/admin"
             element={
-              <ProtectedRoute>
+              <RoleRoute allowedRoles={["admin"]}>
                 <AdminDashboardPage />
-              </ProtectedRoute>
+              </RoleRoute>
             }
           />
           <Route
             path="/admin/dashboard"
             element={
-              <ProtectedRoute>
+              <RoleRoute allowedRoles={["admin"]}>
                 <AdminDashboardPage />
-              </ProtectedRoute>
+              </RoleRoute>
             }
           />
           <Route
             path="/admin-dashboard"
             element={
-              <ProtectedRoute>
+              <RoleRoute allowedRoles={["admin"]}>
                 <AdminDashboardPage />
-              </ProtectedRoute>
+              </RoleRoute>
             }
           />
           <Route
             path="/order/:id"
             element={
-              <ProtectedRoute>
+              <RoleRoute allowedRoles={["admin"]}>
                 <AdminDashboardPage />
-              </ProtectedRoute>
+              </RoleRoute>
             }
           />
           <Route
             path="/order-details/:id"
             element={
-              <ProtectedRoute>
+              <RoleRoute allowedRoles={["admin"]}>
                 <AdminDashboardPage />
-              </ProtectedRoute>
+              </RoleRoute>
             }
           />
 
-          <Route path="*" element={<Navigate to="/" replace />} />
+          {/* Catch-all redirects each role to its own home */}
+          <Route path="*" element={<RoleFallbackRedirect />} />
         </Routes>
       </BrowserRouter>
     </AppProvider>

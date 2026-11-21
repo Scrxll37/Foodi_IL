@@ -4,10 +4,13 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\CuisineType;
+use App\Models\MenuCategory;
 use App\Models\MenuItem;
 use App\Models\Restaurant;
+use App\Models\RestaurantSchedule;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Str;
 
 class RestaurantController extends Controller
 {
@@ -36,22 +39,28 @@ class RestaurantController extends Controller
         if ($neighborhood = $request->query('neighborhood')) {
             $query->where(function ($q) use ($neighborhood) {
                 $q->where('neighborhood', $neighborhood)
-                  ->orWhereHas('branches', fn($b) => $b->where('neighborhood', $neighborhood));
+                  ->orWhereHas('branches', fn ($b) => $b->where('neighborhood', $neighborhood));
             });
         }
 
-        $restaurants = $query->get()->map(function (Restaurant $r) {
-            return $this->formatRestaurantListItem($r);
-        })->values();
+        $restaurants = $query->get()
+            ->map(fn (Restaurant $r) => $this->formatRestaurantListItem($r))
+            ->values();
 
         return response()->json($restaurants);
     }
 
     public function budgetMeals(Request $request): JsonResponse
     {
+        $activeRestaurantConstraint = function ($q) {
+            $q->where('approval_status', 'approved')
+              ->where('status', 'active');
+        };
+
         $featuredMeals = MenuItem::where('price', '<=', 50)
             ->where('is_available', true)
             ->where('is_featured', 1)
+            ->whereHas('restaurant', $activeRestaurantConstraint)
             ->with(['restaurant' => function ($q) {
                 $q->select('id', 'name', 'slug', 'logo_path', 'base_delivery_fee', 'rating_cache');
             }])
@@ -65,6 +74,7 @@ class RestaurantController extends Controller
             $meals = MenuItem::where('price', '<=', 50)
                 ->where('price', '>=', 15)
                 ->where('is_available', true)
+                ->whereHas('restaurant', $activeRestaurantConstraint)
                 ->whereDoesntHave('category', function ($cq) {
                     $cq->where('name', 'like', '%Sauce%')
                        ->orWhere('name', 'like', '%Boisson%')
@@ -121,17 +131,16 @@ class RestaurantController extends Controller
         }
 
         $restaurant = $query->with([
-                'branches',
-                'cuisineTypes',
-                'schedules',
-                'categories.menuItems.options.values',
-            ])
-            ->first();
+            'branches',
+            'cuisineTypes',
+            'schedules',
+            'categories.menuItems.options.values',
+        ])->first();
 
         if (!$restaurant) {
             return response()->json([
                 'status' => 'error',
-                'message' => 'Restaurant non trouvé ou en attente d\'approbation',
+                'message' => "Restaurant non trouvé ou en attente d'approbation",
             ], 404);
         }
 
@@ -152,7 +161,7 @@ class RestaurantController extends Controller
 
         $restaurant = Restaurant::where(function ($q) use ($id, $slug, $restaurantId) {
             if ($id && is_numeric($id)) {
-                $q->where('id', $id);
+                $q->where('id', (int) $id);
             }
             if ($slug) {
                 $q->orWhere('slug', $slug);
@@ -162,7 +171,7 @@ class RestaurantController extends Controller
             }
             if ($restaurantId) {
                 if (is_numeric($restaurantId)) {
-                    $q->orWhere('id', $restaurantId);
+                    $q->orWhere('id', (int) $restaurantId);
                 } else {
                     $q->orWhere('slug', $restaurantId);
                 }
@@ -228,48 +237,24 @@ class RestaurantController extends Controller
 
         $logoInput = $request->input('logo') ?: $request->input('logo_path');
         if (!empty($logoInput)) {
-            if (preg_match('/^data:image\/(png|jpeg|jpg);base64,(.+)$/is', $logoInput, $matches)) {
-                $ext = (strtolower($matches[1]) === 'png') ? 'png' : 'jpg';
-                $bin = base64_decode($matches[2], true);
-                if ($bin !== false) {
-                    $destDir = base_path('../frontend/public/images/restaurants');
-                    if (!is_dir($destDir)) mkdir($destDir, 0755, true);
-                    $filename = ($restaurant->slug ?: 'logo') . '-' . time() . '.' . $ext;
-                    file_put_contents($destDir . DIRECTORY_SEPARATOR . $filename, $bin);
-                    $backendDir = public_path('images/restaurants');
-                    if (!is_dir($backendDir)) mkdir($backendDir, 0755, true);
-                    file_put_contents($backendDir . DIRECTORY_SEPARATOR . $filename, $bin);
-                    $restaurant->logo_path = '/images/restaurants/' . $filename;
-                }
-            } elseif (str_starts_with($logoInput, '/images/') || str_starts_with($logoInput, 'http')) {
-                $restaurant->logo_path = $logoInput;
+            $savedLogo = $this->saveBase64Image($logoInput, 'restaurants', ($restaurant->slug ?: 'logo'));
+            if ($savedLogo) {
+                $restaurant->logo_path = $savedLogo;
             }
         }
 
         $coverInput = $request->input('cover') ?: $request->input('cover_image_path');
         if (!empty($coverInput)) {
-            if (preg_match('/^data:image\/(png|jpeg|jpg);base64,(.+)$/is', $coverInput, $matches)) {
-                $ext = (strtolower($matches[1]) === 'png') ? 'png' : 'jpg';
-                $bin = base64_decode($matches[2], true);
-                if ($bin !== false) {
-                    $destDir = base_path('../frontend/public/images/banners');
-                    if (!is_dir($destDir)) mkdir($destDir, 0755, true);
-                    $filename = ($restaurant->slug ?: 'banner') . '-' . time() . '.' . $ext;
-                    file_put_contents($destDir . DIRECTORY_SEPARATOR . $filename, $bin);
-                    $backendDir = public_path('images/banners');
-                    if (!is_dir($backendDir)) mkdir($backendDir, 0755, true);
-                    file_put_contents($backendDir . DIRECTORY_SEPARATOR . $filename, $bin);
-                    $restaurant->cover_image_path = '/images/banners/' . $filename;
-                }
-            } elseif (str_starts_with($coverInput, '/images/') || str_starts_with($coverInput, 'http')) {
-                $restaurant->cover_image_path = $coverInput;
+            $savedCover = $this->saveBase64Image($coverInput, 'banners', ($restaurant->slug ?: 'banner'));
+            if ($savedCover) {
+                $restaurant->cover_image_path = $savedCover;
             }
         }
 
         if ($request->filled('cuisine')) {
             $cuisineName = trim($request->input('cuisine'));
-            $cType = \App\Models\CuisineType::where('name', $cuisineName)
-                ->orWhere('slug', \Illuminate\Support\Str::slug($cuisineName))
+            $cType = CuisineType::where('name', $cuisineName)
+                ->orWhere('slug', Str::slug($cuisineName))
                 ->first();
             if ($cType) {
                 $restaurant->cuisineTypes()->sync([$cType->id]);
@@ -282,7 +267,7 @@ class RestaurantController extends Controller
             if (strlen($opensAt) === 5) $opensAt .= ':00';
             if (strlen($closesAt) === 5) $closesAt .= ':00';
             for ($d = 0; $d <= 6; $d++) {
-                \App\Models\RestaurantSchedule::updateOrCreate(
+                RestaurantSchedule::updateOrCreate(
                     ['restaurant_id' => $restaurant->id, 'day_of_week' => $d],
                     ['opens_at' => $opensAt, 'closes_at' => $closesAt, 'is_closed' => false]
                 );
@@ -290,14 +275,13 @@ class RestaurantController extends Controller
         }
 
         if ($request->has('branches') && is_array($request->input('branches'))) {
-            $submittedBranches = $request->input('branches');
-            foreach ($submittedBranches as $b) {
+            foreach ($request->input('branches') as $b) {
                 $bName = $b['name'] ?? null;
                 if (!$bName) continue;
-                $bSlug = \Illuminate\Support\Str::slug($restaurant->name . ' ' . $bName);
+                $bSlug = Str::slug($restaurant->name . ' ' . $bName);
                 $branchRecord = Restaurant::where('parent_restaurant_id', $restaurant->id)
                     ->where(function ($q) use ($b, $bSlug) {
-                        if (!empty($b['id']) && is_numeric($b['id'])) $q->where('id', $b['id']);
+                        if (!empty($b['id']) && is_numeric($b['id'])) $q->where('id', (int) $b['id']);
                         $q->orWhere('slug', $bSlug);
                     })->first();
 
@@ -317,25 +301,35 @@ class RestaurantController extends Controller
                 $branchRecord->latitude = $b['lat'] ?? $restaurant->latitude;
                 $branchRecord->longitude = $b['lng'] ?? $restaurant->longitude;
                 $branchRecord->is_accepting_orders = $b['isOpen'] ?? true;
-                if (!empty($b['logo'])) $branchRecord->logo_path = $b['logo'];
+                if (!empty($b['logo'])) {
+                    $savedBranchLogo = $this->saveBase64Image($b['logo'], 'restaurants', $bSlug . '-logo');
+                    if ($savedBranchLogo) $branchRecord->logo_path = $savedBranchLogo;
+                }
                 $branchRecord->save();
             }
         }
 
         if ($request->has('categories') && is_array($request->input('categories'))) {
+            $keptCategoryIds = [];
+            $keptDishIds = [];
+
             foreach ($request->input('categories') as $catIdx => $catData) {
                 $catName = $catData['name'] ?? null;
                 if (!$catName) continue;
                 $catId = $catData['id'] ?? null;
                 $category = null;
                 if ($catId && is_numeric($catId)) {
-                    $category = \App\Models\MenuCategory::where('restaurant_id', $restaurant->id)->where('id', $catId)->first();
+                    $category = MenuCategory::where('restaurant_id', $restaurant->id)
+                        ->where('id', (int) $catId)
+                        ->first();
                 }
                 if (!$category) {
-                    $category = \App\Models\MenuCategory::where('restaurant_id', $restaurant->id)->where('name', $catName)->first();
+                    $category = MenuCategory::where('restaurant_id', $restaurant->id)
+                        ->where('name', $catName)
+                        ->first();
                 }
                 if (!$category) {
-                    $category = \App\Models\MenuCategory::create([
+                    $category = MenuCategory::create([
                         'restaurant_id' => $restaurant->id,
                         'name' => $catName,
                         'description' => $catData['description'] ?? '',
@@ -347,6 +341,7 @@ class RestaurantController extends Controller
                     $category->sort_order = $catIdx;
                     $category->save();
                 }
+                $keptCategoryIds[] = $category->id;
 
                 if (!empty($catData['dishes']) && is_array($catData['dishes'])) {
                     foreach ($catData['dishes'] as $dishIdx => $dish) {
@@ -355,23 +350,20 @@ class RestaurantController extends Controller
                         $dishId = $dish['id'] ?? null;
                         $menuItem = null;
                         if ($dishId && is_numeric($dishId)) {
-                            $menuItem = \App\Models\MenuItem::where('restaurant_id', $restaurant->id)->where('id', $dishId)->first();
+                            $menuItem = MenuItem::where('restaurant_id', $restaurant->id)
+                                ->where('id', (int) $dishId)
+                                ->first();
                         }
                         if (!$menuItem) {
-                            $menuItem = \App\Models\MenuItem::where('restaurant_id', $restaurant->id)->where('name', $dishName)->first();
+                            $menuItem = MenuItem::where('restaurant_id', $restaurant->id)
+                                ->where('name', $dishName)
+                                ->first();
                         }
+
                         $dishImage = $dish['image'] ?? null;
-                        if ($dishImage && preg_match('/^data:image\/(png|jpeg|jpg);base64,(.+)$/is', $dishImage, $mMatches)) {
-                            $mExt = (strtolower($mMatches[1]) === 'png') ? 'png' : 'jpg';
-                            $mBin = base64_decode($mMatches[2], true);
-                            if ($mBin !== false) {
-                                $mDest = base_path('../frontend/public/images/meals');
-                                if (!is_dir($mDest)) mkdir($mDest, 0755, true);
-                                $mFileName = 'dish-' . $restaurant->id . '-' . time() . '-' . $dishIdx . '.' . $mExt;
-                                file_put_contents($mDest . DIRECTORY_SEPARATOR . $mFileName, $mBin);
-                                $dishImage = '/images/meals/' . $mFileName;
-                            }
-                        }
+                        $resolvedDishImage = $dishImage
+                            ? $this->saveBase64Image($dishImage, 'meals', 'dish-' . $restaurant->id . '-' . $dishIdx)
+                            : null;
 
                         $dishData = [
                             'restaurant_id' => $restaurant->id,
@@ -380,19 +372,31 @@ class RestaurantController extends Controller
                             'description' => $dish['description'] ?? '',
                             'price' => (float) ($dish['price'] ?? 0),
                             'original_price' => !empty($dish['promoPrice']) ? (float) $dish['promoPrice'] : null,
-                            'image_path' => $dishImage ?: '/images/meals/chickentenders.png',
+                            'image_path' => $resolvedDishImage ?: ($menuItem?->image_path ?: '/images/meals/chickentenders.png'),
                             'is_available' => isset($dish['isAvailable']) ? (bool) $dish['isAvailable'] : true,
                             'is_popular' => !empty($dish['isPopular']),
                             'sort_order' => $dishIdx,
                         ];
 
                         if (!$menuItem) {
-                            \App\Models\MenuItem::create($dishData);
+                            $menuItem = MenuItem::create($dishData);
                         } else {
                             $menuItem->update($dishData);
                         }
+                        $keptDishIds[] = $menuItem->id;
                     }
                 }
+            }
+
+            if (!empty($keptCategoryIds)) {
+                MenuCategory::where('restaurant_id', $restaurant->id)
+                    ->whereNotIn('id', $keptCategoryIds)
+                    ->delete();
+            }
+            if (!empty($keptDishIds)) {
+                MenuItem::where('restaurant_id', $restaurant->id)
+                    ->whereNotIn('id', $keptDishIds)
+                    ->delete();
             }
         }
 
@@ -425,6 +429,49 @@ class RestaurantController extends Controller
         return response()->json($cuisines);
     }
 
+    private function saveBase64Image(?string $base64Data, string $subDir, string $filePrefix): ?string
+    {
+        if (empty($base64Data)) {
+            return null;
+        }
+
+        if (str_starts_with($base64Data, '/images/') || str_starts_with($base64Data, 'http://') || str_starts_with($base64Data, 'https://')) {
+            return $base64Data;
+        }
+
+        if (!preg_match('/^data:image\/(png|jpeg|jpg|webp);base64,(.+)$/is', $base64Data, $matches)) {
+            return null;
+        }
+
+        $rawMime = strtolower($matches[1]);
+        $ext = match ($rawMime) {
+            'png' => 'png',
+            'webp' => 'webp',
+            default => 'jpg',
+        };
+
+        $bin = base64_decode($matches[2], true);
+        if ($bin === false || strlen($bin) > 5 * 1024 * 1024) {
+            return null;
+        }
+
+        $filename = $filePrefix . '-' . time() . '.' . $ext;
+
+        $destDir = base_path('../frontend/public/images/' . $subDir);
+        if (!is_dir($destDir)) {
+            mkdir($destDir, 0755, true);
+        }
+        file_put_contents($destDir . DIRECTORY_SEPARATOR . $filename, $bin);
+
+        $backendDir = public_path('images/' . $subDir);
+        if (!is_dir($backendDir)) {
+            mkdir($backendDir, 0755, true);
+        }
+        file_put_contents($backendDir . DIRECTORY_SEPARATOR . $filename, $bin);
+
+        return '/images/' . $subDir . '/' . $filename;
+    }
+
     private function formatRestaurantListItem(Restaurant $r): array
     {
         $primaryCuisine = $r->cuisineTypes->first();
@@ -432,7 +479,7 @@ class RestaurantController extends Controller
         return [
             'id' => (string) $r->id,
             'name' => $r->name,
-            'slug' => $r->slug ?? strtolower(str_replace(' ', '-', $r->name)),
+            'slug' => $r->slug ?? Str::slug($r->name),
             'logo' => $r->logo_path ?? '/images/restaurants/McDonalds.png',
             'cover' => $r->cover_image_path ?? '/images/banners/mcdo1.png',
             'rating' => (float) ($r->rating_cache ?? 4.8),

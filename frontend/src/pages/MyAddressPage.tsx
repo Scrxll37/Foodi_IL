@@ -1,11 +1,25 @@
 import React, { useState, useEffect, useRef } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import L from "leaflet";
-import { Home, Building2, Briefcase, HelpCircle, Check, Edit3, Navigation, MapPin, ArrowRight, ArrowLeft, X } from "lucide-react";
+import {
+  Home,
+  Building2,
+  Briefcase,
+  HelpCircle,
+  Check,
+  Edit3,
+  Navigation,
+  ArrowRight,
+  ArrowLeft,
+  X,
+  AlertCircle
+} from "lucide-react";
 import { HomeHeader } from "../components/HomeHeader";
 import { MobileBottomNav } from "../components/MobileBottomNav";
 import { useApp } from "../context/AppContext";
 import { UserAddress } from "../types";
+
+const AGADIR_CENTER: [number, number] = [30.4278, -9.5981];
 
 const AGADIR_BOUNDS: L.LatLngBoundsExpression = [
   [30.25, -9.75],
@@ -18,26 +32,60 @@ export const MyAddressPage: React.FC = () => {
   const isProfileSetup = searchParams.get("complete") === "1";
   const { address, saveAddress, user } = useApp();
 
-  const [mode, setMode] = useState<"view" | "edit-map" | "edit-details">("view");
-  const modeRef = useRef<"view" | "edit-map" | "edit-details">("view");
+  const hasExistingAddress = Boolean(address && (address.street || address.lat));
 
-  const [buildingType, setBuildingType] = useState<UserAddress["type"]>(address?.type || "apartment");
+  const [mode, setMode] = useState<"view" | "edit-map" | "edit-details">(() =>
+    hasExistingAddress ? "view" : "edit-map"
+  );
+  const modeRef = useRef<"view" | "edit-map" | "edit-details">(mode);
+  const didUserInteractRef = useRef(false);
+
+  const [buildingType, setBuildingType] = useState<UserAddress["type"]>(
+    address?.type || "apartment"
+  );
   const [hasSelectedType, setHasSelectedType] = useState(Boolean(address?.type));
 
-  const [street, setStreet] = useState(address?.street || "Avenue du 29 Février");
-  const [neighborhood, setNeighborhood] = useState(address?.neighborhood || "Talborjt");
-  const [buildingNameNumber, setBuildingNameNumber] = useState(address?.buildingNameNumber || "");
+  const [street, setStreet] = useState(address?.street || "");
+  const [neighborhood, setNeighborhood] = useState(address?.neighborhood || "");
+  const [buildingNameNumber, setBuildingNameNumber] = useState(
+    address?.buildingNameNumber || ""
+  );
   const [floorNumber, setFloorNumber] = useState(address?.floorNumber || "");
   const [doorNumber, setDoorNumber] = useState(address?.doorNumber || "");
   const [instructions, setInstructions] = useState(address?.instructions || "");
-  const [lat, setLat] = useState(address?.lat || 30.4278);
-  const [lng, setLng] = useState(address?.lng || -9.5981);
+  const [lat, setLat] = useState(address?.lat || AGADIR_CENTER[0]);
+  const [lng, setLng] = useState(address?.lng || AGADIR_CENTER[1]);
   const [isGeocoding, setIsGeocoding] = useState(false);
   const [showSavedAlert, setShowSavedAlert] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
 
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapInstanceRef = useRef<L.Map | null>(null);
   const markerRef = useRef<L.Marker | null>(null);
+
+  useEffect(() => {
+    if (!address) return;
+
+    // If address arrived asynchronously from MySQL and user hasn't started editing, switch to view mode
+    if (!didUserInteractRef.current && (address.street || address.lat)) {
+      setMode("view");
+    }
+
+    if (mode === "view" || !didUserInteractRef.current) {
+      setBuildingType(address.type || "apartment");
+      setHasSelectedType(Boolean(address.type));
+      setStreet(address.street || "");
+      setNeighborhood(address.neighborhood || "");
+      setBuildingNameNumber(address.buildingNameNumber || "");
+      setFloorNumber(address.floorNumber || "");
+      setDoorNumber(address.doorNumber || "");
+      setInstructions(address.instructions || "");
+      if (address.lat && address.lng) {
+        setLat(address.lat);
+        setLng(address.lng);
+      }
+    }
+  }, [address, mode]);
 
   useEffect(() => {
     modeRef.current = mode;
@@ -66,23 +114,32 @@ export const MyAddressPage: React.FC = () => {
       if (res.ok) {
         const data = await res.json();
         const addr = data.address || {};
-        const road = addr.road || addr.pedestrian || addr.suburb || addr.neighbourhood || data.name || "Agadir";
-        const district = addr.suburb || addr.neighbourhood || addr.city_district || "Agadir";
+        const road =
+          addr.road ||
+          addr.pedestrian ||
+          addr.suburb ||
+          addr.neighbourhood ||
+          data.name ||
+          "Agadir";
+        const district =
+          addr.suburb || addr.neighbourhood || addr.city_district || "Agadir";
         setStreet(road);
         setNeighborhood(district);
       }
     } catch {
+      // Ignore network geocoding failure; coordinates are still saved
     } finally {
       setIsGeocoding(false);
     }
   };
 
   const createPinIcon = (text: string) => {
+    const label = text || "Déplacez le repère";
     return L.divIcon({
       className: "custom-pin-wrapper",
       html: `
         <div class="custom-leaflet-pin" style="transform: translate(-50%, -100%);">
-          <div class="custom-leaflet-tooltip">${text}</div>
+          <div class="custom-leaflet-tooltip">${label}</div>
           <div class="custom-leaflet-circle">
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
               <path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
@@ -122,7 +179,7 @@ export const MyAddressPage: React.FC = () => {
 
       const marker = L.marker([lat, lng], {
         icon: createPinIcon(street),
-        draggable: false
+        draggable: modeRef.current === "edit-map"
       }).addTo(map);
 
       marker.on("dragend", () => {
@@ -130,6 +187,7 @@ export const MyAddressPage: React.FC = () => {
         const position = marker.getLatLng();
         const bounds = L.latLngBounds(AGADIR_BOUNDS);
         if (!bounds.contains(position)) return;
+        didUserInteractRef.current = true;
         setLat(position.lat);
         setLng(position.lng);
         reverseGeocode(position.lat, position.lng);
@@ -139,6 +197,7 @@ export const MyAddressPage: React.FC = () => {
         if (modeRef.current !== "edit-map") return;
         const bounds = L.latLngBounds(AGADIR_BOUNDS);
         if (!bounds.contains(e.latlng)) return;
+        didUserInteractRef.current = true;
         marker.setLatLng(e.latlng);
         setLat(e.latlng.lat);
         setLng(e.latlng.lng);
@@ -147,6 +206,10 @@ export const MyAddressPage: React.FC = () => {
 
       mapInstanceRef.current = map;
       markerRef.current = marker;
+
+      if (!address?.street) {
+        reverseGeocode(lat, lng);
+      }
 
       const timer = setTimeout(() => {
         map.invalidateSize();
@@ -176,20 +239,42 @@ export const MyAddressPage: React.FC = () => {
     }
   }, [street, lat, lng]);
 
-  const handleLocateMe = () => {
-    const agadirCenter: [number, number] = [30.4278, -9.5981];
+  const applyCoordinates = (targetLat: number, targetLng: number) => {
+    didUserInteractRef.current = true;
     if (mapInstanceRef.current && markerRef.current) {
-      mapInstanceRef.current.setView(agadirCenter, 16, { animate: true });
-      markerRef.current.setLatLng(agadirCenter);
-      markerRef.current.setIcon(createPinIcon("Avenue du 29 Février"));
+      mapInstanceRef.current.setView([targetLat, targetLng], 16, { animate: true });
+      markerRef.current.setLatLng([targetLat, targetLng]);
     }
-    setLat(agadirCenter[0]);
-    setLng(agadirCenter[1]);
-    setStreet("Avenue du 29 Février");
-    setNeighborhood("Talborjt");
+    setLat(targetLat);
+    setLng(targetLng);
+    reverseGeocode(targetLat, targetLng);
+  };
+
+  const handleLocateMe = () => {
+    if ("geolocation" in navigator) {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          const candidate = L.latLng(pos.coords.latitude, pos.coords.longitude);
+          const bounds = L.latLngBounds(AGADIR_BOUNDS);
+          if (bounds.contains(candidate)) {
+            applyCoordinates(candidate.lat, candidate.lng);
+          } else {
+            applyCoordinates(AGADIR_CENTER[0], AGADIR_CENTER[1]);
+          }
+        },
+        () => {
+          applyCoordinates(AGADIR_CENTER[0], AGADIR_CENTER[1]);
+        },
+        { enableHighAccuracy: true, timeout: 6000 }
+      );
+    } else {
+      applyCoordinates(AGADIR_CENTER[0], AGADIR_CENTER[1]);
+    }
   };
 
   const handleConfirmMapLocation = () => {
+    didUserInteractRef.current = true;
+    setFormError(null);
     setMode("edit-details");
     if (markerRef.current) {
       markerRef.current.dragging?.disable();
@@ -198,26 +283,55 @@ export const MyAddressPage: React.FC = () => {
 
   const handleSaveAddress = (e: React.FormEvent) => {
     e.preventDefault();
+    setFormError(null);
+
+    if (mode !== "edit-details") {
+      setMode("edit-details");
+      return;
+    }
+
+    if (!hasSelectedType || !buildingType) {
+      setFormError("Veuillez sélectionner votre type de logement.");
+      return;
+    }
+
+    if (!buildingNameNumber.trim()) {
+      setFormError(
+        buildingType === "house"
+          ? "Veuillez saisir le numéro ou le nom de la maison."
+          : "Veuillez saisir le nom ou le numéro du bâtiment / résidence."
+      );
+      return;
+    }
+
+    if (buildingType !== "house") {
+      if (!floorNumber.trim()) {
+        setFormError("Veuillez saisir l'étage.");
+        return;
+      }
+      if (!doorNumber.trim()) {
+        setFormError("Veuillez saisir le numéro de porte / appartement.");
+        return;
+      }
+    }
 
     const newAddress: UserAddress = {
       id: address?.id || `addr_${Date.now()}`,
-      type: buildingType || "apartment",
-      neighborhood: neighborhood || "Agadir",
-      street: street || "Agadir",
+      type: buildingType,
+      neighborhood: neighborhood.trim() || "Agadir",
+      street: street.trim() || "Agadir",
       city: "Agadir",
       lat,
       lng,
-      buildingNameNumber,
-      floorNumber,
-      doorNumber,
-      instructions,
+      buildingNameNumber: buildingNameNumber.trim(),
+      floorNumber: buildingType === "house" ? "" : floorNumber.trim(),
+      doorNumber: buildingType === "house" ? "" : doorNumber.trim(),
+      instructions: instructions.trim(),
       isDefault: true
     };
 
     saveAddress(newAddress);
-    const userKey = `foodi_setprofile_${user.id || user.email}`;
-    localStorage.setItem(userKey, "1");
-    localStorage.setItem("foodi_setprofile", "1");
+    didUserInteractRef.current = false;
     setMode("view");
     setShowSavedAlert(true);
     setTimeout(() => {
@@ -241,7 +355,9 @@ export const MyAddressPage: React.FC = () => {
           </div>
           <div>
             <h4 className="font-black text-xs">Adresse enregistrée avec succès !</h4>
-            <p className="text-[11px] text-[#047857]">Votre adresse de livraison a été mise à jour.</p>
+            <p className="text-[11px] text-[#047857]">
+              Votre adresse de livraison a été mise à jour.
+            </p>
           </div>
           <button
             type="button"
@@ -280,7 +396,11 @@ export const MyAddressPage: React.FC = () => {
               <div className="absolute top-3.5 left-3.5 right-3.5 z-20 flex flex-col items-center gap-2 pointer-events-none">
                 <div className="bg-white/95 backdrop-blur-md px-4 py-2 rounded-full shadow-lg text-xs font-black text-[#0B1020] flex items-center gap-2 border border-[#0B1020]/10 max-w-full pointer-events-auto">
                   <span className="w-2.5 h-2.5 rounded-full bg-[#12A150] animate-pulse shrink-0" />
-                  <span className="truncate">{isGeocoding ? "Recherche de l'adresse..." : street || "Agadir, Maroc"}</span>
+                  <span className="truncate">
+                    {isGeocoding
+                      ? "Recherche de l'adresse..."
+                      : street || "Cliquez sur la carte pour choisir votre rue"}
+                  </span>
                 </div>
 
                 {mode === "edit-map" && (
@@ -298,24 +418,27 @@ export const MyAddressPage: React.FC = () => {
                       type="button"
                       onClick={handleLocateMe}
                       className="bg-white hover:bg-[#FAF8F5] text-[#0B1020] font-black text-xs p-2 rounded-full shadow-lg flex items-center justify-center cursor-pointer border border-[#0B1020]/10"
-                      title="Recentrer sur Agadir"
+                      title="Ma position actuelle"
                     >
                       <Navigation className="w-4 h-4 text-[#FF5A00]" />
                     </button>
 
-                    <button
-                      type="button"
-                      onClick={() => setMode("view")}
-                      className="bg-white hover:bg-[#FAF8F5] text-[#EF4444] font-black text-xs p-2 rounded-full shadow-lg flex items-center justify-center cursor-pointer border border-[#0B1020]/10"
-                      title="Annuler"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
+                    {hasExistingAddress && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          didUserInteractRef.current = false;
+                          setMode("view");
+                        }}
+                        className="bg-white hover:bg-[#FAF8F5] text-[#EF4444] font-black text-xs p-2 rounded-full shadow-lg flex items-center justify-center cursor-pointer border border-[#0B1020]/10"
+                        title="Annuler"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
-
-              
             </div>
           </div>
 
@@ -323,8 +446,6 @@ export const MyAddressPage: React.FC = () => {
             className={`w-full ${
               isPhoneFullScreenMap
                 ? "hidden"
-                : mode === "edit-details"
-                ? "lg:col-span-5 xl:col-span-4"
                 : "lg:col-span-5 xl:col-span-4"
             }`}
           >
@@ -340,7 +461,10 @@ export const MyAddressPage: React.FC = () => {
 
                   <button
                     type="button"
-                    onClick={() => setMode("edit-map")}
+                    onClick={() => {
+                      didUserInteractRef.current = true;
+                      setMode("edit-map");
+                    }}
                     className="foodi-btn-primary py-2.5 px-4 rounded-xl text-xs font-black shadow-md shadow-[#FF5A00]/20 flex items-center gap-1.5 cursor-pointer"
                   >
                     <Edit3 className="w-3.5 h-3.5" />
@@ -362,7 +486,9 @@ export const MyAddressPage: React.FC = () => {
                   </div>
 
                   <div className="min-w-0 flex-1">
-                    <span className="text-xs text-[#7A8194] font-semibold">Agadir, Maroc</span>
+                    <span className="text-xs text-[#7A8194] font-semibold">
+                      {neighborhood ? `${neighborhood}, Agadir` : "Agadir, Maroc"}
+                    </span>
                     <h1 className="text-lg sm:text-xl font-black text-[#0B1020] truncate">
                       {street || address?.street || "Agadir, Maroc"}
                     </h1>
@@ -390,21 +516,23 @@ export const MyAddressPage: React.FC = () => {
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-3">
-                    <div className="bg-[#FAF8F5] p-3.5 rounded-2xl">
-                      <span className="text-[#7A8194] font-bold block mb-1">Étage</span>
-                      <span className="font-black text-[#0B1020]">
-                        {address?.floorNumber || "Rez-de-chaussée"}
-                      </span>
-                    </div>
+                  {address?.type !== "house" && (
+                    <div className="grid grid-cols-2 gap-3">
+                      <div className="bg-[#FAF8F5] p-3.5 rounded-2xl">
+                        <span className="text-[#7A8194] font-bold block mb-1">Étage</span>
+                        <span className="font-black text-[#0B1020]">
+                          {address?.floorNumber || "Rez-de-chaussée"}
+                        </span>
+                      </div>
 
-                    <div className="bg-[#FAF8F5] p-3.5 rounded-2xl">
-                      <span className="text-[#7A8194] font-bold block mb-1">N° Porte</span>
-                      <span className="font-black text-[#0B1020]">
-                        {address?.doorNumber || "Non spécifié"}
-                      </span>
+                      <div className="bg-[#FAF8F5] p-3.5 rounded-2xl">
+                        <span className="text-[#7A8194] font-bold block mb-1">N° Porte</span>
+                        <span className="font-black text-[#0B1020]">
+                          {address?.doorNumber || "Non spécifié"}
+                        </span>
+                      </div>
                     </div>
-                  </div>
+                  )}
 
                   <div className="bg-[#FAF8F5] p-3.5 rounded-2xl">
                     <span className="text-[#7A8194] font-bold block mb-1">Commentaire livreur</span>
@@ -431,9 +559,11 @@ export const MyAddressPage: React.FC = () => {
                 </div>
 
                 <div className="bg-[#FAF8F5] p-4 rounded-2xl border border-[#0B1020]/6 space-y-1">
-                  <span className="text-[11px] font-bold text-[#7A8194]">Emplacement détecté :</span>
+                  <span className="text-[11px] font-bold text-[#7A8194]">
+                    Emplacement détecté :
+                  </span>
                   <p className="text-sm font-black text-[#0B1020] truncate">
-                    {isGeocoding ? "Recherche en cours..." : street}
+                    {isGeocoding ? "Recherche en cours..." : street || "Agadir"}
                   </p>
                 </div>
 
@@ -447,13 +577,18 @@ export const MyAddressPage: React.FC = () => {
                     <ArrowRight className="w-4 h-4" />
                   </button>
 
-                  <button
-                    type="button"
-                    onClick={() => setMode("view")}
-                    className="w-full py-2.5 text-xs font-bold text-[#7A8194] hover:text-[#0B1020] cursor-pointer text-center"
-                  >
-                    Annuler la modification
-                  </button>
+                  {hasExistingAddress && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        didUserInteractRef.current = false;
+                        setMode("view");
+                      }}
+                      className="w-full py-2.5 text-xs font-bold text-[#7A8194] hover:text-[#0B1020] cursor-pointer text-center"
+                    >
+                      Annuler la modification
+                    </button>
+                  )}
                 </div>
               </div>
             )}
@@ -464,18 +599,23 @@ export const MyAddressPage: React.FC = () => {
                   <div className="inline-flex items-center gap-1.5 bg-[#FFF3EA] text-[#FF5A00] px-3 py-1 rounded-full text-xs font-black mb-1.5">
                     <span>Étape 2 : Vos coordonnées</span>
                   </div>
-                  <h2 className="text-lg font-black text-[#0B1020]">
-                    Renseignez votre logement
-                  </h2>
+                  <h2 className="text-lg font-black text-[#0B1020]">Renseignez votre logement</h2>
                   <p className="text-xs text-[#7A8194] truncate">
                     Position calée : <span className="font-bold text-[#0B1020]">{street}</span>
                   </p>
                 </div>
 
                 <form onSubmit={handleSaveAddress} className="space-y-4">
+                  {formError && (
+                    <div className="p-3 bg-red-50 border border-red-200 rounded-xl flex items-center gap-2 text-red-700 text-xs font-bold">
+                      <AlertCircle className="w-4 h-4 shrink-0" />
+                      <span>{formError}</span>
+                    </div>
+                  )}
+
                   <div>
                     <label className="block text-xs font-black text-[#3B4256] mb-2 uppercase tracking-wider">
-                      Choisissez votre type de logement :
+                      Choisissez votre type de logement <span className="text-red-500">*</span> :
                     </label>
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                       {[
@@ -485,7 +625,7 @@ export const MyAddressPage: React.FC = () => {
                         { type: "other" as const, label: "Autre", icon: HelpCircle }
                       ].map((item) => {
                         const Icon = item.icon;
-                        const isSelected = buildingType === item.type;
+                        const isSelected = hasSelectedType && buildingType === item.type;
                         return (
                           <button
                             key={item.type}
@@ -493,6 +633,7 @@ export const MyAddressPage: React.FC = () => {
                             onClick={() => {
                               setBuildingType(item.type);
                               setHasSelectedType(true);
+                              setFormError(null);
                             }}
                             className={`p-3 rounded-2xl border text-center flex flex-col items-center gap-1.5 transition-all cursor-pointer ${
                               isSelected
@@ -512,13 +653,24 @@ export const MyAddressPage: React.FC = () => {
                     <div className="space-y-3.5 pt-2">
                       <div>
                         <label className="block text-xs font-bold text-[#3B4256] mb-1.5">
-                          {buildingType === "house" ? "Numéro ou nom de la maison" : "Nom du bâtiment / Résidence"}
+                          {buildingType === "house"
+                            ? "Numéro ou nom de la maison"
+                            : "Nom du bâtiment / Résidence"}{" "}
+                          <span className="text-red-500">*</span>
                         </label>
                         <input
                           type="text"
+                          required
                           value={buildingNameNumber}
-                          onChange={(e) => setBuildingNameNumber(e.target.value)}
-                          placeholder={buildingType === "house" ? "Ex: Maison N° 12, Villa Yasmina..." : "Ex: Résidence Fleurie, Bâtiment B..."}
+                          onChange={(e) => {
+                            setBuildingNameNumber(e.target.value);
+                            if (formError) setFormError(null);
+                          }}
+                          placeholder={
+                            buildingType === "house"
+                              ? "Ex: Maison N° 12, Villa Yasmina..."
+                              : "Ex: Résidence Fleurie, Bâtiment B..."
+                          }
                           className="w-full px-4 py-3 bg-[#FAF8F5] border border-[#0B1020]/10 rounded-xl text-xs font-bold text-[#0B1020] focus:outline-none focus:border-[#FF5A00] focus:bg-white transition-all"
                         />
                       </div>
@@ -527,24 +679,32 @@ export const MyAddressPage: React.FC = () => {
                         <div className="grid grid-cols-2 gap-3">
                           <div>
                             <label className="block text-xs font-bold text-[#3B4256] mb-1.5">
-                              Étage
+                              Étage <span className="text-red-500">*</span>
                             </label>
                             <input
                               type="text"
+                              required
                               value={floorNumber}
-                              onChange={(e) => setFloorNumber(e.target.value)}
+                              onChange={(e) => {
+                                setFloorNumber(e.target.value);
+                                if (formError) setFormError(null);
+                              }}
                               placeholder="Ex: 2ème"
                               className="w-full px-4 py-3 bg-[#FAF8F5] border border-[#0B1020]/10 rounded-xl text-xs font-bold text-[#0B1020] focus:outline-none focus:border-[#FF5A00] focus:bg-white transition-all"
                             />
                           </div>
                           <div>
                             <label className="block text-xs font-bold text-[#3B4256] mb-1.5">
-                              N° Porte / Appt
+                              N° Porte / Appt <span className="text-red-500">*</span>
                             </label>
                             <input
                               type="text"
+                              required
                               value={doorNumber}
-                              onChange={(e) => setDoorNumber(e.target.value)}
+                              onChange={(e) => {
+                                setDoorNumber(e.target.value);
+                                if (formError) setFormError(null);
+                              }}
                               placeholder="Ex: Appt 12"
                               className="w-full px-4 py-3 bg-[#FAF8F5] border border-[#0B1020]/10 rounded-xl text-xs font-bold text-[#0B1020] focus:outline-none focus:border-[#FF5A00] focus:bg-white transition-all"
                             />
@@ -554,7 +714,8 @@ export const MyAddressPage: React.FC = () => {
 
                       <div>
                         <label className="block text-xs font-bold text-[#3B4256] mb-1.5">
-                          Commentaire pour le coursier
+                          Commentaire pour le coursier{" "}
+                          <span className="text-[11px] font-normal text-[#7A8194]">(Optionnel)</span>
                         </label>
                         <textarea
                           rows={2}
@@ -568,7 +729,10 @@ export const MyAddressPage: React.FC = () => {
                       <div className="flex items-center justify-between gap-3 pt-3 border-t border-[#0B1020]/8">
                         <button
                           type="button"
-                          onClick={() => setMode("edit-map")}
+                          onClick={() => {
+                            setFormError(null);
+                            setMode("edit-map");
+                          }}
                           className="text-xs font-bold text-[#7A8194] hover:text-[#0B1020] cursor-pointer py-2 px-3 flex items-center gap-1.5"
                         >
                           <ArrowLeft className="w-3.5 h-3.5" />
@@ -592,9 +756,7 @@ export const MyAddressPage: React.FC = () => {
         </div>
       </main>
 
-      {!isPhoneFullScreenMap && (
-        <MobileBottomNav />
-      )}
+      {!isPhoneFullScreenMap && <MobileBottomNav />}
     </div>
   );
 };

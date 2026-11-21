@@ -3,7 +3,13 @@ import { useNavigate, useParams } from "react-router-dom";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import "../styles/admin.css";
-import { getStoredRestaurants, fetchPendingApplications, apiUpdateApplicationStatus } from "../services/api";
+import {
+  fetchRestaurants,
+  fetchOrders,
+  fetchTarifs,
+  fetchPendingApplications,
+  apiUpdateApplicationStatus
+} from "../services/api";
 import { useApp } from "../context/AppContext";
 
 interface DriverReview {
@@ -90,10 +96,105 @@ interface PlatformPricingSettings {
   supportEmail: string;
 }
 
-const DEFAULT_REVIEWS: DriverReview[] = [];
-const AGADIR_20_COURIERS: AdminCourier[] = [];
-const DEFAULT_PRICING: PlatformPricingSettings = { pricePerKm: 4, minDeliveryFee: 8, smallOrderThreshold: 50, smallOrderFee: 5, defaultCommissionRate: 15, serviceStatus: "active", supportPhone: "+212 5 28 84 92 10", supportEmail: "supervision@foodi.ma" };
-const BASE_PENDING_RESTAURANTS: AdminRestaurant[] = [];
+const DEFAULT_PRICING: PlatformPricingSettings = {
+  pricePerKm: 4,
+  minDeliveryFee: 8,
+  smallOrderThreshold: 50,
+  smallOrderFee: 5,
+  defaultCommissionRate: 15,
+  serviceStatus: "active",
+  supportPhone: "+212 5 28 84 92 10",
+  supportEmail: "supervision@foodi.ma"
+};
+
+function mapCourierRecord(c: any, idx: number): AdminCourier {
+  return {
+    id: String(c.id || `DRV-${idx + 1}`),
+    fullName: c.fullName || c.full_name || c.name || "",
+    phone: c.phone || c.phone_number || "",
+    email: c.email || "",
+    cin: c.cin || c.cin_number || "",
+    lat: typeof c.lat === "number" ? c.lat : 30.415,
+    lng: typeof c.lng === "number" ? c.lng : -9.58,
+    isOnline: Boolean(c.isOnline ?? c.is_online),
+    vehicleType: c.vehicleType || c.vehicle_type || "motorcycle",
+    vehicleBrand: c.vehicleBrand || c.vehicle_brand || "",
+    vehicleModel: c.vehicleModel || c.vehicle_model || "",
+    vehiclePlate: c.vehiclePlate || c.license_plate || "",
+    licenseNumber: c.licenseNumber || c.license_number || "",
+    status: c.status === "approved" ? "active" : c.status || "pending",
+    appliedDate: c.appliedDate || c.created_at || "",
+    rating: typeof c.rating === "number" ? c.rating : 5.0,
+    totalDeliveries:
+      typeof c.totalDeliveries === "number"
+        ? c.totalDeliveries
+        : c.total_deliveries || 0,
+    assignedOrdersCount:
+      typeof c.assignedOrdersCount === "number"
+        ? c.assignedOrdersCount
+        : c.totalDeliveries || 0,
+    photoUrl: c.photoUrl || c.avatar_path || "/images/ui/driver-reference.jpg",
+    documents: {
+      cinPhotoUrl: c.documents?.cinPhotoUrl || c.cin_photo_path || "",
+      cinBackUrl: c.documents?.cinBackUrl || "",
+      licensePhotoUrl: c.documents?.licensePhotoUrl || c.license_photo_path || "",
+      registrationCardUrl:
+        c.documents?.registrationCardUrl || c.registration_card_path || "",
+      insuranceUrl: c.documents?.insuranceUrl || ""
+    },
+    reviews: Array.isArray(c.reviews) ? c.reviews : []
+  };
+}
+
+function mapRestaurantRecord(r: any, idx: number): AdminRestaurant {
+  return {
+    id: String(r.id || `REST-${idx + 1}`),
+    name: r.name || "",
+    managerName: r.managerName || r.manager_name || "Gérant Partenaire",
+    phone: r.phone || r.phone_number || "",
+    email: r.email || `${r.slug || "contact"}@foodi.ma`,
+    cuisine: r.cuisine || "Restauration",
+    neighborhood: r.neighborhood || "Agadir",
+    address: r.address || "Agadir, Maroc",
+    rcNumber: r.rcNumber || r.rc_number || "",
+    iceNumber: r.iceNumber || r.ice_number || "",
+    branchesCount: (r.branches && r.branches.length) || 1,
+    commissionRate: r.commissionRate ?? r.commission_rate ?? 15,
+    deliveryPricingMode: r.deliveryPricingMode || "km",
+    customDeliveryFee: r.customDeliveryFee ?? r.deliveryFee ?? 12,
+    status:
+      r.status === "approved" || r.approval_status === "approved"
+        ? "active"
+        : r.status || r.approval_status || "active",
+    appliedDate: r.appliedDate || r.created_at || "",
+    logo: r.logo || r.logo_path || "/images/restaurants/crusti.jpg",
+    rating: r.rating ?? 5.0,
+    totalOrders: r.totalOrders ?? 0,
+    avgPrepMinutes: r.avgPrepMinutes ?? 20,
+    branches:
+      Array.isArray(r.branches) && r.branches.length > 0
+        ? r.branches.map((b: any, bIdx: number) => ({
+            id: b.id || `b_${bIdx}`,
+            name: b.name || r.name,
+            neighborhood: b.neighborhood || r.neighborhood || "Agadir",
+            address: b.address || r.address || "Agadir, Maroc",
+            lat: b.lat || 30.415,
+            lng: b.lng || -9.562,
+            phone: b.phone || r.phone || ""
+          }))
+        : [
+            {
+              id: `${r.id}_b1`,
+              name: `${r.name} (Agadir)`,
+              neighborhood: r.neighborhood || "Agadir",
+              address: r.address || "Agadir, Maroc",
+              lat: r.lat || 30.415,
+              lng: r.lng || -9.562,
+              phone: r.phone || r.phone_number || ""
+            }
+          ]
+  };
+}
 
 export const AdminDashboardPage: React.FC = () => {
   const navigate = useNavigate();
@@ -101,7 +202,14 @@ export const AdminDashboardPage: React.FC = () => {
   const { logout } = useApp();
 
   const [activeTab, setActiveTab] = useState<
-    "vue" | "livreurs" | "dossiers_livreurs" | "restaurants" | "dossiers_restaurants" | "commandes" | "tarifs" | "parametres"
+    | "vue"
+    | "livreurs"
+    | "dossiers_livreurs"
+    | "restaurants"
+    | "dossiers_restaurants"
+    | "commandes"
+    | "tarifs"
+    | "parametres"
   >("vue");
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
@@ -113,137 +221,11 @@ export const AdminDashboardPage: React.FC = () => {
 
   const [zoomImage, setZoomImage] = useState<{ title: string; url: string } | null>(null);
 
-  const [couriers, setCouriers] = useState<AdminCourier[]>(() => {
-    try {
-      const stored = localStorage.getItem("foodi_admin_couriers_v2");
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed.map((c: any, idx: number) => ({
-            id: c.id || `DRV-${101 + idx}`,
-            fullName: c.fullName || "Livreur Foodi",
-            phone: c.phone || "+212 6 62 10 20 30",
-            email: c.email || `${(c.fullName || "driver").toLowerCase().replace(/\s+/g, ".")}@foodi.ma`,
-            cin: c.cin || "JA184920",
-            lat: typeof c.lat === "number" ? c.lat : 30.415,
-            lng: typeof c.lng === "number" ? c.lng : -9.580,
-            isOnline: Boolean(c.isOnline),
-            vehicleType: c.vehicleType || "motorcycle",
-            vehicleBrand: c.vehicleBrand || "Yamaha",
-            vehicleModel: c.vehicleModel || "Neo's",
-            vehiclePlate: c.vehiclePlate || "48291-A-33",
-            licenseNumber: c.licenseNumber || "PER-09281-A",
-            status: c.status || "active",
-            appliedDate: c.appliedDate || "15 Octobre 2026",
-            rating: typeof c.rating === "number" ? c.rating : 4.9,
-            totalDeliveries: typeof c.totalDeliveries === "number" ? c.totalDeliveries : 42,
-            assignedOrdersCount: typeof c.assignedOrdersCount === "number" ? c.assignedOrdersCount : (c.totalDeliveries || 42) + 5,
-            photoUrl: c.photoUrl || "/images/ui/driver-reference.jpg",
-            documents: c.documents && c.documents.cinPhotoUrl ? c.documents : {
-              cinPhotoUrl: "/images/auth/phone-login.png",
-              cinBackUrl: "/images/auth/phone-login.png",
-              licensePhotoUrl: "/images/auth/phone-register.jpg",
-              registrationCardUrl: "/images/auth/adphonee.jpg",
-              insuranceUrl: "/images/auth/phone-forgot.png"
-            },
-            reviews: Array.isArray(c.reviews) && c.reviews.length > 0 ? c.reviews : DEFAULT_REVIEWS
-          }));
-        }
-      }
-    } catch {}
-    return AGADIR_20_COURIERS;
-  });
-
-  const [restaurants, setRestaurants] = useState<AdminRestaurant[]>(() => {
-    const baseList: AdminRestaurant[] = (getStoredRestaurants() as any[]).map((r, idx) => ({
-      id: r.id || `REST-${idx + 1}`,
-      name: r.name,
-      managerName: r.name === "Crusty" ? "Karim Benjelloun" : r.name === "McDonald's" ? "Direction Régionale Souss" : "Gérant Partenaire",
-      phone: r.phone || "05 28 84 92 10",
-      email: `${r.slug || "contact"}@foodi.ma`,
-      cuisine: r.cuisine || "Restauration",
-      neighborhood: r.neighborhood || "Agadir",
-      address: r.address || "Agadir, Maroc",
-      rcNumber: `RC-${28000 + idx}`,
-      iceNumber: `00${281920000 + idx}00084`,
-      branchesCount: (r.branches && r.branches.length) || 1,
-      commissionRate: 15,
-      deliveryPricingMode: "km",
-      customDeliveryFee: r.deliveryFee || 12,
-      status: "active",
-      appliedDate: "10 Septembre 2026",
-      logo: r.logo || "/images/restaurants/crusti.jpg",
-      rating: r.rating || 4.8,
-      totalOrders: 140 + idx * 15,
-      avgPrepMinutes: r.avgPrepMinutes || 20,
-      branches: Array.isArray(r.branches) && r.branches.length > 0
-        ? r.branches.map((b: any, bIdx: number) => ({
-            id: b.id || `b_${bIdx}`,
-            name: b.name,
-            neighborhood: b.neighborhood,
-            address: b.address,
-            lat: b.lat || 30.415,
-            lng: b.lng || -9.562,
-            phone: b.phone || "05 28 22 33 44"
-          }))
-        : [
-            {
-              id: `${r.id}_b1`,
-              name: `${r.name} (Centre)`,
-              neighborhood: r.neighborhood || "Agadir",
-              address: r.address || "Agadir, Maroc",
-              lat: 30.415,
-              lng: -9.562,
-              phone: r.phone || "05 28 84 92 10"
-            }
-          ]
-    }));
-
-    try {
-      const stored = localStorage.getItem("foodi_admin_restaurants");
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed.map((item: any) => ({
-            ...item,
-            branches: Array.isArray(item.branches) && item.branches.length > 0
-              ? item.branches
-              : [
-                  {
-                    id: `${item.id}_b1`,
-                    name: `${item.name} (Agadir)`,
-                    neighborhood: item.neighborhood || "Agadir",
-                    address: item.address || "Agadir, Maroc",
-                    lat: 30.415,
-                    lng: -9.562,
-                    phone: item.phone || "05 28 84 92 10"
-                  }
-                ],
-            customDeliveryFee: item.customDeliveryFee ?? (item.deliveryFee || 12),
-            deliveryPricingMode: item.deliveryPricingMode || "km"
-          }));
-        }
-      }
-    } catch {}
-
-    return [...BASE_PENDING_RESTAURANTS, ...baseList];
-  });
-
-  const [ordersList, setOrdersList] = useState<any[]>(() => {
-    try {
-      const stored = localStorage.getItem("foodi_admin_orders");
-      if (stored) return JSON.parse(stored);
-    } catch {}
-    return [];
-  });
-
-  const [pricingSettings, setPricingSettings] = useState<PlatformPricingSettings>(() => {
-    try {
-      const stored = localStorage.getItem("foodi_admin_pricing");
-      if (stored) return JSON.parse(stored);
-    } catch {}
-    return DEFAULT_PRICING;
-  });
+  const [couriers, setCouriers] = useState<AdminCourier[]>([]);
+  const [restaurants, setRestaurants] = useState<AdminRestaurant[]>([]);
+  const [ordersList, setOrdersList] = useState<any[]>([]);
+  const [pricingSettings, setPricingSettings] =
+    useState<PlatformPricingSettings>(DEFAULT_PRICING);
 
   const [showAddDriverModal, setShowAddDriverModal] = useState<boolean>(false);
   const [showAddRestauModal, setShowAddRestauModal] = useState<boolean>(false);
@@ -295,10 +277,10 @@ export const AdminDashboardPage: React.FC = () => {
     email: "",
     cin: "",
     vehicleType: "motorcycle",
-    vehicleBrand: "Yamaha",
-    vehicleModel: "Neo's",
-    vehiclePlate: "28-A-190",
-    licenseNumber: "MA-28100"
+    vehicleBrand: "",
+    vehicleModel: "",
+    vehiclePlate: "",
+    licenseNumber: ""
   });
 
   const [newRestauForm, setNewRestauForm] = useState<{
@@ -320,11 +302,11 @@ export const AdminDashboardPage: React.FC = () => {
     managerName: "",
     phone: "",
     email: "",
-    cuisine: "Fast-food & Burgers",
-    neighborhood: "Talborjt",
-    address: "Avenue Hassan II, Agadir",
-    rcNumber: "RC-28950",
-    iceNumber: "00289123400084",
+    cuisine: "",
+    neighborhood: "",
+    address: "",
+    rcNumber: "",
+    iceNumber: "",
     commissionRate: 15,
     deliveryPricingMode: "km",
     customDeliveryFee: 12,
@@ -337,35 +319,75 @@ export const AdminDashboardPage: React.FC = () => {
   const orderMapInstanceRef = useRef<L.Map | null>(null);
 
   useEffect(() => {
-    try {
-      localStorage.setItem("foodi_admin_couriers_v2", JSON.stringify(couriers));
-    } catch {}
-  }, [couriers]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem("foodi_admin_restaurants", JSON.stringify(restaurants));
-    } catch {}
-  }, [restaurants]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem("foodi_admin_orders", JSON.stringify(ordersList));
-    } catch {}
-  }, [ordersList]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem("foodi_admin_pricing", JSON.stringify(pricingSettings));
-    } catch {}
-  }, [pricingSettings]);
-
-  useEffect(() => {
     if (routeParams.id) {
       setViewingOrderId(routeParams.id);
       setActiveTab("commandes");
     }
   }, [routeParams.id]);
+
+  // Load real data from backend API on mount (zero localStorage)
+  useEffect(() => {
+    fetchRestaurants().then((list) => {
+      if (Array.isArray(list) && list.length > 0) {
+        setRestaurants((prev) => {
+          const map = new Map(prev.map((r) => [String(r.id), r]));
+          list.forEach((r, idx) => {
+            const mapped = mapRestaurantRecord(r, idx);
+            map.set(mapped.id, { ...map.get(mapped.id), ...mapped });
+          });
+          return Array.from(map.values());
+        });
+      }
+    });
+
+    fetchPendingApplications().then((res) => {
+      if (res && res.success) {
+        if (Array.isArray(res.pendingDrivers) && res.pendingDrivers.length > 0) {
+          setCouriers((prev) => {
+            const map = new Map(prev.map((c) => [String(c.id), c]));
+            res.pendingDrivers.forEach((d: any, idx: number) => {
+              const mapped = mapCourierRecord(d, idx);
+              map.set(mapped.id, { ...map.get(mapped.id), ...mapped });
+            });
+            return Array.from(map.values());
+          });
+        }
+        if (Array.isArray(res.pendingRestaurants) && res.pendingRestaurants.length > 0) {
+          setRestaurants((prev) => {
+            const map = new Map(prev.map((r) => [String(r.id), r]));
+            res.pendingRestaurants.forEach((r: any, idx: number) => {
+              const mapped = mapRestaurantRecord(r, idx);
+              map.set(mapped.id, { ...map.get(mapped.id), ...mapped });
+            });
+            return Array.from(map.values());
+          });
+        }
+      }
+    });
+
+    fetchOrders().then((orders) => {
+      if (Array.isArray(orders)) {
+        setOrdersList(orders);
+      }
+    });
+
+    fetchTarifs().then((tarifs) => {
+      if (tarifs) {
+        setPricingSettings((prev) => ({
+          ...prev,
+          pricePerKm: tarifs.pricePerKm ?? prev.pricePerKm,
+          minDeliveryFee: tarifs.minDeliveryFee ?? prev.minDeliveryFee,
+          smallOrderThreshold: tarifs.smallOrderThreshold ?? prev.smallOrderThreshold,
+          smallOrderFee: tarifs.smallOrderFee ?? prev.smallOrderFee,
+          defaultCommissionRate:
+            tarifs.defaultCommissionRate ?? prev.defaultCommissionRate,
+          serviceStatus: (tarifs.serviceStatus as any) || prev.serviceStatus,
+          supportPhone: tarifs.supportPhone || prev.supportPhone,
+          supportEmail: tarifs.supportEmail || prev.supportEmail
+        }));
+      }
+    });
+  }, []);
 
   useEffect(() => {
     if (!viewingOrderId) {
@@ -389,7 +411,9 @@ export const AdminDashboardPage: React.FC = () => {
         delete (orderMapRef.current as any)._leaflet_id;
       }
 
-      const order = ordersList.find((o) => o.id === viewingOrderId);
+      const order = ordersList.find(
+        (o) => String(o.id).toLowerCase() === String(viewingOrderId).toLowerCase()
+      );
       if (!order) return;
 
       const restLat = order.shopLat || 30.415;
@@ -404,7 +428,7 @@ export const AdminDashboardPage: React.FC = () => {
         attributionControl: false,
         maxBounds: [
           [30.25, -9.75],
-          [30.60, -9.40]
+          [30.6, -9.4]
         ],
         maxBoundsViscosity: 1.0,
         minZoom: 11
@@ -432,7 +456,9 @@ export const AdminDashboardPage: React.FC = () => {
       });
       L.marker([custLat, custLng], { icon: custIcon })
         .addTo(map)
-        .bindPopup(`<b>Client : ${order.customerName || "Client"}</b><br/>${order.address || "Agadir"}`);
+        .bindPopup(
+          `<b>Client : ${order.customerName || "Client"}</b><br/>${order.address || "Agadir"}`
+        );
 
       const drvIcon = L.divIcon({
         className: "foodi-map-icon",
@@ -442,7 +468,7 @@ export const AdminDashboardPage: React.FC = () => {
       });
       L.marker([drvLat, drvLng], { icon: drvIcon })
         .addTo(map)
-        .bindPopup(`<b>Livreur : ${order.courierName || "Livreur Foodi"}</b><br/>En direct`);
+        .bindPopup(`<b>Livreur : ${order.courierName || "Coursier"}</b><br/>En direct`);
 
       const latlngs: [number, number][] = [
         [drvLat, drvLng],
@@ -497,7 +523,9 @@ export const AdminDashboardPage: React.FC = () => {
 
   const totalFoodiCommission = useMemo(() => {
     return ordersList.reduce((acc, curr) => {
-      const subtotal = Number(curr.subtotal) || Math.max(0, (Number(curr.total) || 0) - (Number(curr.deliveryFee) || 0));
+      const subtotal =
+        Number(curr.subtotal) ||
+        Math.max(0, (Number(curr.total) || 0) - (Number(curr.deliveryFee) || 0));
       return acc + Math.round(subtotal * (pricingSettings.defaultCommissionRate / 100));
     }, 0);
   }, [ordersList, pricingSettings.defaultCommissionRate]);
@@ -528,46 +556,41 @@ export const AdminDashboardPage: React.FC = () => {
     });
   }, [restaurants, searchQuery]);
 
-  useEffect(() => {
-    fetchPendingApplications().then((res) => {
-      if (res && res.success) {
-        if (Array.isArray(res.pendingDrivers) && res.pendingDrivers.length > 0) {
-          setCouriers((prev) => {
-            const existingIds = new Set(prev.map((c) => String(c.id)));
-            const newOnes = res.pendingDrivers.filter((d: any) => !existingIds.has(String(d.id)));
-            return [...newOnes, ...prev];
-          });
-        }
-        if (Array.isArray(res.pendingRestaurants) && res.pendingRestaurants.length > 0) {
-          setRestaurants((prev) => {
-            const existingIds = new Set(prev.map((r) => String(r.id)));
-            const newOnes = res.pendingRestaurants.filter((r: any) => !existingIds.has(String(r.id)));
-            return [...newOnes, ...prev];
-          });
-        }
-      }
-    });
-  }, []);
-
-  const handleUpdateCourierStatus = async (id: string, newStatus: "active" | "suspended" | "rejected") => {
+  const handleUpdateCourierStatus = async (
+    id: string,
+    newStatus: "active" | "suspended" | "rejected"
+  ) => {
     setCouriers((prev) =>
       prev.map((c) => (c.id === id ? { ...c, status: newStatus } : c))
     );
     try {
       await apiUpdateApplicationStatus("driver", id, newStatus);
     } catch {}
-    const label = newStatus === "active" ? "validé" : newStatus === "suspended" ? "suspendu" : "refusé";
+    const label =
+      newStatus === "active"
+        ? "validé"
+        : newStatus === "suspended"
+        ? "suspendu"
+        : "refusé";
     showToast(`Livreur ${label}`);
   };
 
-  const handleUpdateRestaurantStatus = async (id: string, newStatus: "active" | "suspended" | "rejected") => {
+  const handleUpdateRestaurantStatus = async (
+    id: string,
+    newStatus: "active" | "suspended" | "rejected"
+  ) => {
     setRestaurants((prev) =>
       prev.map((r) => (r.id === id ? { ...r, status: newStatus } : r))
     );
     try {
       await apiUpdateApplicationStatus("restaurant", id, newStatus);
     } catch {}
-    const label = newStatus === "active" ? "validé" : newStatus === "suspended" ? "suspendu" : "refusé";
+    const label =
+      newStatus === "active"
+        ? "validé"
+        : newStatus === "suspended"
+        ? "suspendu"
+        : "refusé";
     showToast(`Restaurant ${label}`);
   };
 
@@ -578,7 +601,9 @@ export const AdminDashboardPage: React.FC = () => {
 
   useEffect(() => {
     if (viewingDriverDossierId) {
-      const c = couriers.find((x) => String(x.id).toLowerCase() === String(viewingDriverDossierId).toLowerCase());
+      const c = couriers.find(
+        (x) => String(x.id).toLowerCase() === String(viewingDriverDossierId).toLowerCase()
+      );
       if (c) {
         setDriverEditForm({
           fullName: c.fullName,
@@ -601,7 +626,9 @@ export const AdminDashboardPage: React.FC = () => {
 
   useEffect(() => {
     if (viewingRestauDossierId) {
-      const r = restaurants.find((x) => String(x.id).toLowerCase() === String(viewingRestauDossierId).toLowerCase());
+      const r = restaurants.find(
+        (x) => String(x.id).toLowerCase() === String(viewingRestauDossierId).toLowerCase()
+      );
       if (r) {
         setRestauEditForm({
           name: r.name,
@@ -625,6 +652,50 @@ export const AdminDashboardPage: React.FC = () => {
     }
   }, [viewingRestauDossierId, restaurants]);
 
+  const activeDriverDossier = useMemo(() => {
+    if (!viewingDriverDossierId) return null;
+    const found = couriers.find(
+      (c) => String(c.id).toLowerCase() === String(viewingDriverDossierId).toLowerCase()
+    );
+    if (!found) return null;
+    return {
+      ...found,
+      vehicleType: found.vehicleType || "motorcycle",
+      licenseNumber: found.licenseNumber || "",
+      assignedOrdersCount:
+        typeof found.assignedOrdersCount === "number"
+          ? found.assignedOrdersCount
+          : found.totalDeliveries || 0,
+      photoUrl: found.photoUrl || "/images/ui/driver-reference.jpg",
+      documents: {
+        cinPhotoUrl: found.documents?.cinPhotoUrl || "",
+        cinBackUrl: found.documents?.cinBackUrl || "",
+        licensePhotoUrl: found.documents?.licensePhotoUrl || "",
+        registrationCardUrl: found.documents?.registrationCardUrl || "",
+        insuranceUrl: found.documents?.insuranceUrl || ""
+      },
+      reviews: Array.isArray(found.reviews) ? found.reviews : []
+    };
+  }, [viewingDriverDossierId, couriers]);
+
+  const activeRestauDossier = useMemo(() => {
+    if (!viewingRestauDossierId) return null;
+    return (
+      restaurants.find(
+        (r) => String(r.id).toLowerCase() === String(viewingRestauDossierId).toLowerCase()
+      ) || null
+    );
+  }, [viewingRestauDossierId, restaurants]);
+
+  const activeOrderDetails = useMemo(() => {
+    if (!viewingOrderId) return null;
+    return (
+      ordersList.find(
+        (o) => String(o.id).toLowerCase() === String(viewingOrderId).toLowerCase()
+      ) || null
+    );
+  }, [viewingOrderId, ordersList]);
+
   const handleSaveDriverDossier = () => {
     if (!viewingDriverDossierId || !activeDriverDossier) return;
     const current = driverEditForm || {
@@ -636,7 +707,7 @@ export const AdminDashboardPage: React.FC = () => {
       vehicleBrand: activeDriverDossier.vehicleBrand,
       vehicleModel: activeDriverDossier.vehicleModel,
       vehiclePlate: activeDriverDossier.vehiclePlate,
-      licenseNumber: activeDriverDossier.licenseNumber || "MA-28000",
+      licenseNumber: activeDriverDossier.licenseNumber || "",
       isOnline: Boolean(activeDriverDossier.isOnline),
       status: activeDriverDossier.status
     };
@@ -665,7 +736,7 @@ export const AdminDashboardPage: React.FC = () => {
         vehicleBrand: activeDriverDossier.vehicleBrand,
         vehicleModel: activeDriverDossier.vehicleModel,
         vehiclePlate: activeDriverDossier.vehiclePlate,
-        licenseNumber: activeDriverDossier.licenseNumber || "MA-28000",
+        licenseNumber: activeDriverDossier.licenseNumber || "",
         isOnline: Boolean(activeDriverDossier.isOnline),
         status: activeDriverDossier.status
       };
@@ -734,38 +805,37 @@ export const AdminDashboardPage: React.FC = () => {
   };
 
   const handleCreateDriverDemand = () => {
-    if (!newDriverForm.fullName || !newDriverForm.phone || !newDriverForm.cin) {
+    if (!newDriverForm.fullName.trim() || !newDriverForm.phone.trim() || !newDriverForm.cin.trim()) {
       showToast("Veuillez renseigner les champs obligatoires");
       return;
     }
-    const randPart = Array.from({ length: 4 }, () => Math.random().toString(36).substring(2, 6)).join("-");
-    const newId = `drv-${Date.now().toString(36)}-${randPart}`;
+    const newId = `DRV-${Date.now().toString(36).toUpperCase()}`;
     const newCourier: AdminCourier = {
       id: newId,
-      fullName: newDriverForm.fullName,
-      phone: newDriverForm.phone,
-      email: newDriverForm.email || `${newDriverForm.fullName.toLowerCase().replace(/\s+/g, ".")}@foodi-driver.ma`,
-      cin: newDriverForm.cin,
+      fullName: newDriverForm.fullName.trim(),
+      phone: newDriverForm.phone.trim(),
+      email: newDriverForm.email.trim(),
+      cin: newDriverForm.cin.trim().toUpperCase(),
       lat: 30.415,
-      lng: -9.580,
+      lng: -9.58,
       isOnline: false,
       vehicleType: newDriverForm.vehicleType,
-      vehicleBrand: newDriverForm.vehicleBrand || "Yamaha",
-      vehicleModel: newDriverForm.vehicleModel || "Neo's",
-      vehiclePlate: newDriverForm.vehiclePlate || "99-A-28",
-      licenseNumber: newDriverForm.licenseNumber || "MA-28000",
+      vehicleBrand: newDriverForm.vehicleBrand.trim(),
+      vehicleModel: newDriverForm.vehicleModel.trim(),
+      vehiclePlate: newDriverForm.vehiclePlate.trim().toUpperCase(),
+      licenseNumber: newDriverForm.licenseNumber.trim().toUpperCase(),
       status: "pending",
-      appliedDate: "Aujourd'hui",
+      appliedDate: new Date().toLocaleDateString("fr-FR"),
       rating: 5.0,
       totalDeliveries: 0,
       assignedOrdersCount: 0,
-      photoUrl: `/data/drivers/${newId}/avatar.jpg`,
+      photoUrl: "/images/ui/driver-reference.jpg",
       documents: {
-        cinPhotoUrl: `/data/drivers/${newId}/cin_recto.png`,
-        cinBackUrl: `/data/drivers/${newId}/cin_verso.png`,
-        licensePhotoUrl: `/data/drivers/${newId}/permis.jpg`,
-        registrationCardUrl: `/data/drivers/${newId}/carte_grise.jpg`,
-        insuranceUrl: `/data/drivers/${newId}/assurance.png`
+        cinPhotoUrl: "",
+        cinBackUrl: "",
+        licensePhotoUrl: "",
+        registrationCardUrl: "",
+        insuranceUrl: ""
       },
       reviews: []
     };
@@ -777,49 +847,53 @@ export const AdminDashboardPage: React.FC = () => {
       email: "",
       cin: "",
       vehicleType: "motorcycle",
-      vehicleBrand: "Yamaha",
-      vehicleModel: "Neo's",
-      vehiclePlate: "28-A-190",
-      licenseNumber: "MA-28100"
+      vehicleBrand: "",
+      vehicleModel: "",
+      vehiclePlate: "",
+      licenseNumber: ""
     });
     showToast("Candidature livreur ajoutée");
   };
 
   const handleCreateRestauDemand = () => {
-    if (!newRestauForm.name || !newRestauForm.phone || !newRestauForm.managerName) {
+    if (
+      !newRestauForm.name.trim() ||
+      !newRestauForm.phone.trim() ||
+      !newRestauForm.managerName.trim()
+    ) {
       showToast("Veuillez renseigner les champs obligatoires");
       return;
     }
     const newRestaurant: AdminRestaurant = {
-      id: `REST-${Date.now().toString().slice(-4)}`,
-      name: newRestauForm.name,
-      managerName: newRestauForm.managerName,
-      phone: newRestauForm.phone,
-      email: newRestauForm.email || `${newRestauForm.name.toLowerCase().replace(/\s+/g, "")}@foodi.ma`,
-      cuisine: newRestauForm.cuisine || "Restauration",
-      neighborhood: newRestauForm.neighborhood || "Agadir",
-      address: newRestauForm.address || `${newRestauForm.neighborhood || "Agadir"}, Maroc`,
-      rcNumber: newRestauForm.rcNumber || `RC-${Math.floor(28000 + Math.random() * 9000)}`,
-      iceNumber: newRestauForm.iceNumber || `00${Math.floor(280000000 + Math.random() * 10000000)}00084`,
+      id: `REST-${Date.now().toString(36).toUpperCase()}`,
+      name: newRestauForm.name.trim(),
+      managerName: newRestauForm.managerName.trim(),
+      phone: newRestauForm.phone.trim(),
+      email: newRestauForm.email.trim(),
+      cuisine: newRestauForm.cuisine.trim() || "Restauration",
+      neighborhood: newRestauForm.neighborhood.trim() || "Agadir",
+      address: newRestauForm.address.trim() || "Agadir, Maroc",
+      rcNumber: newRestauForm.rcNumber.trim(),
+      iceNumber: newRestauForm.iceNumber.trim(),
       branchesCount: 1,
       commissionRate: newRestauForm.commissionRate || 15,
       deliveryPricingMode: newRestauForm.deliveryPricingMode || "km",
       customDeliveryFee: newRestauForm.customDeliveryFee || 12,
       status: "pending",
-      appliedDate: "Aujourd'hui",
+      appliedDate: new Date().toLocaleDateString("fr-FR"),
       logo: "/images/restaurants/crusti.jpg",
-      rating: 4.8,
+      rating: 5.0,
       totalOrders: 0,
       avgPrepMinutes: newRestauForm.avgPrepMinutes || 20,
       branches: [
         {
           id: `b_${Date.now()}`,
-          name: `${newRestauForm.name} (${newRestauForm.neighborhood || "Agadir"})`,
-          neighborhood: newRestauForm.neighborhood || "Agadir",
-          address: newRestauForm.address || `${newRestauForm.neighborhood || "Agadir"}, Maroc`,
+          name: `${newRestauForm.name.trim()} (${newRestauForm.neighborhood.trim() || "Agadir"})`,
+          neighborhood: newRestauForm.neighborhood.trim() || "Agadir",
+          address: newRestauForm.address.trim() || "Agadir, Maroc",
           lat: 30.415,
           lng: -9.562,
-          phone: newRestauForm.phone
+          phone: newRestauForm.phone.trim()
         }
       ]
     };
@@ -830,11 +904,11 @@ export const AdminDashboardPage: React.FC = () => {
       managerName: "",
       phone: "",
       email: "",
-      cuisine: "Fast-food & Burgers",
-      neighborhood: "Talborjt",
-      address: "Avenue Hassan II, Agadir",
-      rcNumber: "RC-28950",
-      iceNumber: "00289123400084",
+      cuisine: "",
+      neighborhood: "",
+      address: "",
+      rcNumber: "",
+      iceNumber: "",
       commissionRate: 15,
       deliveryPricingMode: "km",
       customDeliveryFee: 12,
@@ -847,7 +921,9 @@ export const AdminDashboardPage: React.FC = () => {
     setViewingDriverDossierId(driverId);
     setViewingRestauDossierId(null);
     setViewingOrderId(null);
-    const c = couriers.find((x) => String(x.id).toLowerCase() === String(driverId).toLowerCase());
+    const c = couriers.find(
+      (x) => String(x.id).toLowerCase() === String(driverId).toLowerCase()
+    );
     if (c) {
       setDriverEditForm({
         fullName: c.fullName || "",
@@ -855,12 +931,12 @@ export const AdminDashboardPage: React.FC = () => {
         email: c.email || "",
         cin: c.cin || "",
         vehicleType: c.vehicleType || "motorcycle",
-        vehicleBrand: c.vehicleBrand || "Yamaha",
-        vehicleModel: c.vehicleModel || "Neo's",
-        vehiclePlate: c.vehiclePlate || "28-A-190",
-        licenseNumber: c.licenseNumber || "MA-28100",
+        vehicleBrand: c.vehicleBrand || "",
+        vehicleModel: c.vehicleModel || "",
+        vehiclePlate: c.vehiclePlate || "",
+        licenseNumber: c.licenseNumber || "",
         isOnline: Boolean(c.isOnline),
-        status: c.status || "active"
+        status: c.status || "pending"
       });
     }
   };
@@ -869,7 +945,9 @@ export const AdminDashboardPage: React.FC = () => {
     setViewingRestauDossierId(restauId);
     setViewingDriverDossierId(null);
     setViewingOrderId(null);
-    const r = restaurants.find((x) => String(x.id).toLowerCase() === String(restauId).toLowerCase());
+    const r = restaurants.find(
+      (x) => String(x.id).toLowerCase() === String(restauId).toLowerCase()
+    );
     if (r) {
       setRestauEditForm({
         name: r.name || "",
@@ -885,70 +963,10 @@ export const AdminDashboardPage: React.FC = () => {
         deliveryPricingMode: r.deliveryPricingMode || "km",
         customDeliveryFee: r.customDeliveryFee ?? 12,
         avgPrepMinutes: r.avgPrepMinutes ?? 20,
-        status: r.status || "active"
+        status: r.status || "pending"
       });
     }
   };
-
-  const activeDriverDossier = useMemo(() => {
-    if (!viewingDriverDossierId) return null;
-    const found = couriers.find((c) => String(c.id).toLowerCase() === String(viewingDriverDossierId).toLowerCase());
-    if (!found) return null;
-    return {
-      ...found,
-      vehicleType: found.vehicleType || "motorcycle",
-      licenseNumber: found.licenseNumber || "PER-09281-A",
-      assignedOrdersCount: typeof found.assignedOrdersCount === "number" ? found.assignedOrdersCount : (found.totalDeliveries || 42) + 5,
-      photoUrl: found.photoUrl || `/data/drivers/${found.id}/avatar.jpg`,
-      documents: {
-        cinPhotoUrl: found.documents?.cinPhotoUrl || `/data/drivers/${found.id}/cin_recto.png`,
-        cinBackUrl: found.documents?.cinBackUrl || `/data/drivers/${found.id}/cin_verso.png`,
-        licensePhotoUrl: found.documents?.licensePhotoUrl || `/data/drivers/${found.id}/permis.jpg`,
-        registrationCardUrl: found.documents?.registrationCardUrl || `/data/drivers/${found.id}/carte_grise.jpg`,
-        insuranceUrl: found.documents?.insuranceUrl || `/data/drivers/${found.id}/assurance.png`
-      },
-      reviews: Array.isArray(found.reviews) && found.reviews.length > 0 ? found.reviews : DEFAULT_REVIEWS
-    };
-  }, [viewingDriverDossierId, couriers]);
-
-  const activeRestauDossier = useMemo(() => {
-    if (!viewingRestauDossierId) return null;
-    return restaurants.find((r) => String(r.id).toLowerCase() === String(viewingRestauDossierId).toLowerCase()) || null;
-  }, [viewingRestauDossierId, restaurants]);
-
-  const activeOrderDetails = useMemo(() => {
-    if (!viewingOrderId) return null;
-    const found = ordersList.find((o) => String(o.id).toLowerCase() === String(viewingOrderId).toLowerCase());
-    if (found) return found;
-    return {
-      id: viewingOrderId,
-      restaurantName: "Crusty Pizza & Burgers",
-      customerName: "Client Foodi",
-      customerPhone: "+212 6 70 88 99 00",
-      address: "Boulevard Hassan II, Talborjt, Agadir",
-      lat: 30.422,
-      lng: -9.598,
-      shopLat: 30.415,
-      shopLng: -9.562,
-      courierName: "Rachid Idrissi",
-      courierPhone: "+212 6 61 22 33 44",
-      courierLat: 30.418,
-      courierLng: -9.580,
-      status: "in_transit",
-      statusLabel: "En cours de livraison",
-      date: "09 Novembre 2026 13:20",
-      items: [
-        { name: "Menu Burger Crispy Bacon", quantity: 2, price: 65 },
-        { name: "Frites Maison & Sauce Gourmet", quantity: 1, price: 20 },
-        { name: "Coca Cola Zero 33cl", quantity: 2, price: 15 }
-      ],
-      subtotal: 180,
-      deliveryFee: 12,
-      smallOrderFee: 0,
-      total: 192,
-      paymentMethod: "cash"
-    };
-  }, [viewingOrderId, ordersList]);
 
   const handleLogout = () => {
     logout();
@@ -1050,7 +1068,9 @@ export const AdminDashboardPage: React.FC = () => {
 
           <button
             type="button"
-            className={`foodi-admin-nav-item ${activeTab === "dossiers_restaurants" ? "active" : ""}`}
+            className={`foodi-admin-nav-item ${
+              activeTab === "dossiers_restaurants" ? "active" : ""
+            }`}
             onClick={() => {
               setActiveTab("dossiers_restaurants");
               setViewingDriverDossierId(null);
@@ -1064,7 +1084,9 @@ export const AdminDashboardPage: React.FC = () => {
               <span>Demandes</span>
             </div>
             {pendingRestaurants.length > 0 && (
-              <span className="foodi-admin-nav-count highlight">{pendingRestaurants.length}</span>
+              <span className="foodi-admin-nav-count highlight">
+                {pendingRestaurants.length}
+              </span>
             )}
           </button>
 
@@ -1132,11 +1154,7 @@ export const AdminDashboardPage: React.FC = () => {
             </div>
           </div>
 
-          <button
-            type="button"
-            className="foodi-admin-logout-btn"
-            onClick={handleLogout}
-          >
+          <button type="button" className="foodi-admin-logout-btn" onClick={handleLogout}>
             Déconnexion
           </button>
         </div>
@@ -1157,13 +1175,17 @@ export const AdminDashboardPage: React.FC = () => {
                 {viewingOrderId
                   ? `Détails Commande : ${viewingOrderId}`
                   : viewingDriverDossierId
-                  ? `Dossier Livreur : ${activeDriverDossier?.fullName || viewingDriverDossierId}`
+                  ? `Dossier Livreur : ${
+                      activeDriverDossier?.fullName || viewingDriverDossierId
+                    }`
                   : viewingRestauDossierId
-                  ? `Dossier Restaurant : ${activeRestauDossier?.name || viewingRestauDossierId}`
+                  ? `Dossier Restaurant : ${
+                      activeRestauDossier?.name || viewingRestauDossierId
+                    }`
                   : activeTab === "vue"
                   ? "Supervision Agadir"
                   : activeTab === "livreurs"
-                  ? "Flotte de Livreurs (20 Actifs)"
+                  ? `Flotte de Livreurs (${couriers.length})`
                   : activeTab === "dossiers_livreurs"
                   ? "Dossiers Candidatures Livreurs"
                   : activeTab === "restaurants"
@@ -1195,24 +1217,53 @@ export const AdminDashboardPage: React.FC = () => {
             </div>
             <div className="foodi-admin-status-pill">
               <i className="fa-solid fa-circle-check" />
-              <span>Service Ouvert</span>
+              <span>
+                {pricingSettings.serviceStatus === "active"
+                  ? "Service Ouvert"
+                  : pricingSettings.serviceStatus === "maintenance"
+                  ? "Maintenance"
+                  : "Fermé"}
+              </span>
             </div>
           </div>
         </header>
 
         <main className="foodi-admin-content">
-          {activeOrderDetails ? (
+          {viewingOrderId && !activeOrderDetails ? (
+            <div className="foodi-admin-card" style={{ textAlign: "center", padding: "40px 20px" }}>
+              <p style={{ fontWeight: 700, marginBottom: 16 }}>
+                Commande {viewingOrderId} introuvable.
+              </p>
+              <button
+                type="button"
+                className="foodi-btn-admin-action outline"
+                onClick={() => {
+                  setViewingOrderId(null);
+                  if (routeParams.id) navigate("/admin");
+                }}
+              >
+                Retour aux commandes
+              </button>
+            </div>
+          ) : activeOrderDetails ? (
             <div className="foodi-dossier-page-container">
               <div className="foodi-dossier-hero">
                 <div>
                   <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                    <h2 className="foodi-dossier-hero-name">Commande {activeOrderDetails.id}</h2>
-                    <span className={`foodi-badge-status ${activeOrderDetails.status === "delivered" ? "active" : "cooking"}`}>
+                    <h2 className="foodi-dossier-hero-name">
+                      Commande {activeOrderDetails.id}
+                    </h2>
+                    <span
+                      className={`foodi-badge-status ${
+                        activeOrderDetails.status === "delivered" ? "active" : "cooking"
+                      }`}
+                    >
                       {activeOrderDetails.statusLabel || activeOrderDetails.status}
                     </span>
                   </div>
                   <div className="foodi-dossier-hero-sub">
-                    <span>Enregistrée le {activeOrderDetails.date}</span> • <span>Restaurant : {activeOrderDetails.restaurantName}</span>
+                    <span>Enregistrée le {activeOrderDetails.date}</span> •{" "}
+                    <span>Restaurant : {activeOrderDetails.restaurantName}</span>
                   </div>
                 </div>
 
@@ -1228,7 +1279,9 @@ export const AdminDashboardPage: React.FC = () => {
                     Retour
                   </button>
                   <a
-                    href={`https://www.google.com/maps?q=${activeOrderDetails.courierLat || 30.405},${activeOrderDetails.courierLng || -9.555}`}
+                    href={`https://www.google.com/maps?q=${
+                      activeOrderDetails.courierLat || 30.405
+                    },${activeOrderDetails.courierLng || -9.555}`}
                     target="_blank"
                     rel="noreferrer"
                     className="foodi-btn-maps"
@@ -1249,50 +1302,97 @@ export const AdminDashboardPage: React.FC = () => {
                       <img
                         src="/images/ui/driver-reference.jpg"
                         alt="Livreur"
-                        style={{ width: 55, height: 55, borderRadius: 12, objectFit: "cover" }}
+                        style={{
+                          width: 55,
+                          height: 55,
+                          borderRadius: 12,
+                          objectFit: "cover"
+                        }}
                       />
                       <div style={{ flex: 1 }}>
-                        <div style={{ fontSize: 16, fontWeight: 800 }}>{activeOrderDetails.courierName || "Amine Tazi"}</div>
-                        <div style={{ fontSize: 12, color: "var(--foodi-muted)" }}>{activeOrderDetails.courierPhone || "+212 6 62 10 20 30"}</div>
-                        <div style={{ fontSize: 12, color: "#10B981", fontWeight: 700, marginTop: 2 }}>
-                          <i className="fa-solid fa-circle" style={{ fontSize: 8, marginRight: 5 }} />
-                          En route pour la livraison
+                        <div style={{ fontSize: 16, fontWeight: 800 }}>
+                          {activeOrderDetails.courierName || "En attente d'assignation"}
+                        </div>
+                        <div style={{ fontSize: 12, color: "var(--foodi-muted)" }}>
+                          {activeOrderDetails.courierPhone || "Téléphone non disponible"}
+                        </div>
+                        <div
+                          style={{
+                            fontSize: 12,
+                            color: "#10B981",
+                            fontWeight: 700,
+                            marginTop: 2
+                          }}
+                        >
+                          <i
+                            className="fa-solid fa-circle"
+                            style={{ fontSize: 8, marginRight: 5 }}
+                          />
+                          {activeOrderDetails.statusLabel || activeOrderDetails.status}
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        className="foodi-btn-admin-action outline"
-                        onClick={() => {
-                          const matched = couriers.find((c) => c.fullName.toLowerCase() === (activeOrderDetails.courierName || "").toLowerCase());
-                          handleOpenDriverDossier(matched ? matched.id : "DRV-101");
-                        }}
-                      >
-                        Dossier
-                      </button>
+                      {activeOrderDetails.courierName && (
+                        <button
+                          type="button"
+                          className="foodi-btn-admin-action outline"
+                          onClick={() => {
+                            const matched = couriers.find(
+                              (c) =>
+                                c.fullName.toLowerCase() ===
+                                String(activeOrderDetails.courierName || "").toLowerCase()
+                            );
+                            if (matched) {
+                              handleOpenDriverDossier(matched.id);
+                            } else {
+                              showToast("Dossier coursier introuvable");
+                            }
+                          }}
+                        >
+                          Dossier
+                        </button>
+                      )}
                     </div>
                   </div>
 
                   <div className="foodi-dossier-section-card">
                     <h3 className="foodi-dossier-section-title">
-                      <i className="fa-solid fa-location-dot" /> Itinéraire & Coordonnées Client
+                      <i className="fa-solid fa-location-dot" /> Itinéraire & Coordonnées
+                      Client
                     </h3>
                     <div className="foodi-dossier-fields-list">
                       <div className="foodi-dossier-field-item">
                         <span className="foodi-dossier-field-label">Nom du client</span>
-                        <span className="foodi-dossier-field-value">{activeOrderDetails.customerName || "Client Foodi"}</span>
+                        <span className="foodi-dossier-field-value">
+                          {activeOrderDetails.customerName || "Client Foodi"}
+                        </span>
                       </div>
                       <div className="foodi-dossier-field-item">
                         <span className="foodi-dossier-field-label">Téléphone client</span>
-                        <span className="foodi-dossier-field-value">{activeOrderDetails.customerPhone || "+212 6 12 34 56 78"}</span>
+                        <span className="foodi-dossier-field-value">
+                          {activeOrderDetails.customerPhone || "Non renseigné"}
+                        </span>
                       </div>
-                      <div className="foodi-dossier-field-item" style={{ gridColumn: "1 / -1" }}>
-                        <span className="foodi-dossier-field-label">Adresse de livraison à Agadir</span>
-                        <span className="foodi-dossier-field-value">{activeOrderDetails.address}</span>
+                      <div
+                        className="foodi-dossier-field-item"
+                        style={{ gridColumn: "1 / -1" }}
+                      >
+                        <span className="foodi-dossier-field-label">
+                          Adresse de livraison à Agadir
+                        </span>
+                        <span className="foodi-dossier-field-value">
+                          {activeOrderDetails.address}
+                        </span>
                       </div>
                       {activeOrderDetails.instructions && (
-                        <div className="foodi-dossier-field-item" style={{ gridColumn: "1 / -1" }}>
+                        <div
+                          className="foodi-dossier-field-item"
+                          style={{ gridColumn: "1 / -1" }}
+                        >
                           <span className="foodi-dossier-field-label">Instructions</span>
-                          <span className="foodi-dossier-field-value" style={{ fontStyle: "italic", color: "var(--foodi-muted)" }}>
+                          <span
+                            className="foodi-dossier-field-value"
+                            style={{ fontStyle: "italic", color: "var(--foodi-muted)" }}
+                          >
                             {activeOrderDetails.instructions}
                           </span>
                         </div>
@@ -1306,14 +1406,34 @@ export const AdminDashboardPage: React.FC = () => {
                     </h3>
                     <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
                       {(activeOrderDetails.items || []).map((it: any, iIdx: number) => (
-                        <div key={iIdx} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderBottom: "1px dashed var(--foodi-border-light)", paddingBottom: 8 }}>
+                        <div
+                          key={iIdx}
+                          style={{
+                            display: "flex",
+                            justifyContent: "space-between",
+                            alignItems: "center",
+                            borderBottom: "1px dashed var(--foodi-border-light)",
+                            paddingBottom: 8
+                          }}
+                        >
                           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                             {it.image && (
-                              <img src={it.image} alt={it.name} style={{ width: 40, height: 40, borderRadius: 8, objectFit: "cover" }} />
+                              <img
+                                src={it.image}
+                                alt={it.name}
+                                style={{
+                                  width: 40,
+                                  height: 40,
+                                  borderRadius: 8,
+                                  objectFit: "cover"
+                                }}
+                              />
                             )}
                             <div>
                               <div style={{ fontSize: 13, fontWeight: 800 }}>{it.name}</div>
-                              <div style={{ fontSize: 11, color: "var(--foodi-muted)" }}>Quantité : {it.quantity}</div>
+                              <div style={{ fontSize: 11, color: "var(--foodi-muted)" }}>
+                                Quantité : {it.quantity}
+                              </div>
                             </div>
                           </div>
                           <strong>{it.price * it.quantity} DH</strong>
@@ -1321,16 +1441,42 @@ export const AdminDashboardPage: React.FC = () => {
                       ))}
                     </div>
 
-                    <div style={{ borderTop: "1px solid var(--foodi-border)", paddingTop: 10, display: "flex", flexDirection: "column", gap: 6, fontSize: 13 }}>
+                    <div
+                      style={{
+                        borderTop: "1px solid var(--foodi-border)",
+                        paddingTop: 10,
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: 6,
+                        fontSize: 13
+                      }}
+                    >
                       <div style={{ display: "flex", justifyContent: "space-between" }}>
                         <span>Sous-total repas :</span>
-                        <strong>{activeOrderDetails.subtotal || Math.max(0, activeOrderDetails.total - (activeOrderDetails.deliveryFee || 12))} DH</strong>
+                        <strong>
+                          {activeOrderDetails.subtotal ||
+                            Math.max(
+                              0,
+                              activeOrderDetails.total - (activeOrderDetails.deliveryFee || 0)
+                            )}{" "}
+                          DH
+                        </strong>
                       </div>
                       <div style={{ display: "flex", justifyContent: "space-between" }}>
                         <span>Frais de livraison (versés au livreur) :</span>
-                        <strong>{activeOrderDetails.deliveryFee || 12} DH</strong>
+                        <strong>{activeOrderDetails.deliveryFee ?? 0} DH</strong>
                       </div>
-                      <div style={{ display: "flex", justifyContent: "space-between", fontSize: 16, fontWeight: 900, color: "var(--foodi-orange)", paddingTop: 6, borderTop: "1px dashed var(--foodi-border)" }}>
+                      <div
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          fontSize: 16,
+                          fontWeight: 900,
+                          color: "var(--foodi-orange)",
+                          paddingTop: 6,
+                          borderTop: "1px dashed var(--foodi-border)"
+                        }}
+                      >
                         <span>Total TTC :</span>
                         <span>{activeOrderDetails.total} DH</span>
                       </div>
@@ -1351,20 +1497,45 @@ export const AdminDashboardPage: React.FC = () => {
                     src={activeDriverDossier.photoUrl}
                     alt={activeDriverDossier.fullName}
                     className="foodi-dossier-driver-photo-lg"
-                    onClick={() => setZoomImage({ title: `Photo profil : ${activeDriverDossier.fullName}`, url: activeDriverDossier.photoUrl })}
+                    onClick={() =>
+                      setZoomImage({
+                        title: `Photo profil : ${activeDriverDossier.fullName}`,
+                        url: activeDriverDossier.photoUrl
+                      })
+                    }
                   />
                   <div className="foodi-dossier-hero-info">
                     <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                      <h2 className="foodi-dossier-hero-name">{activeDriverDossier.fullName}</h2>
+                      <h2 className="foodi-dossier-hero-name">
+                        {activeDriverDossier.fullName}
+                      </h2>
                       <span className={`foodi-badge-status ${activeDriverDossier.status}`}>
-                        {activeDriverDossier.status === "active" ? "Validé" : activeDriverDossier.status === "pending" ? "En attente" : "Suspendu"}
+                        {activeDriverDossier.status === "active"
+                          ? "Validé"
+                          : activeDriverDossier.status === "pending"
+                          ? "En attente"
+                          : activeDriverDossier.status === "rejected"
+                          ? "Refusé"
+                          : "Suspendu"}
                       </span>
                     </div>
                     <div className="foodi-dossier-hero-sub">
-                      <span>Candidature du {activeDriverDossier.appliedDate}</span> • <span>CIN : {activeDriverDossier.cin}</span>
+                      <span>Candidature du {activeDriverDossier.appliedDate}</span> •{" "}
+                      <span>CIN : {activeDriverDossier.cin}</span>
                     </div>
-                    <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 4 }}>
-                      <span className={`foodi-badge-status ${activeDriverDossier.isOnline ? "active" : "suspended"}`}>
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 8,
+                        marginTop: 4
+                      }}
+                    >
+                      <span
+                        className={`foodi-badge-status ${
+                          activeDriverDossier.isOnline ? "active" : "suspended"
+                        }`}
+                      >
                         <i className="fa-solid fa-circle" style={{ fontSize: 7 }} />
                         {activeDriverDossier.isOnline ? "En ligne" : "Hors ligne"}
                       </span>
@@ -1403,7 +1574,9 @@ export const AdminDashboardPage: React.FC = () => {
                         className="foodi-btn-admin-action danger"
                         onClick={() => {
                           handleUpdateCourierStatus(activeDriverDossier.id, "rejected");
-                          setDriverEditForm((prev) => prev ? { ...prev, status: "rejected" } : null);
+                          setDriverEditForm((prev) =>
+                            prev ? { ...prev, status: "rejected" } : null
+                          );
                         }}
                       >
                         Refuser
@@ -1413,7 +1586,9 @@ export const AdminDashboardPage: React.FC = () => {
                         className="foodi-btn-admin-action success"
                         onClick={() => {
                           handleUpdateCourierStatus(activeDriverDossier.id, "active");
-                          setDriverEditForm((prev) => prev ? { ...prev, status: "active" } : null);
+                          setDriverEditForm((prev) =>
+                            prev ? { ...prev, status: "active" } : null
+                          );
                         }}
                       >
                         Valider
@@ -1426,19 +1601,24 @@ export const AdminDashboardPage: React.FC = () => {
                       className="foodi-btn-admin-action warning"
                       onClick={() => {
                         handleUpdateCourierStatus(activeDriverDossier.id, "suspended");
-                        setDriverEditForm((prev) => prev ? { ...prev, status: "suspended" } : null);
+                        setDriverEditForm((prev) =>
+                          prev ? { ...prev, status: "suspended" } : null
+                        );
                       }}
                     >
                       Suspendre
                     </button>
                   )}
-                  {(driverEditForm?.status || activeDriverDossier.status) === "suspended" && (
+                  {(driverEditForm?.status || activeDriverDossier.status) ===
+                    "suspended" && (
                     <button
                       type="button"
                       className="foodi-btn-admin-action success"
                       onClick={() => {
                         handleUpdateCourierStatus(activeDriverDossier.id, "active");
-                        setDriverEditForm((prev) => prev ? { ...prev, status: "active" } : null);
+                        setDriverEditForm((prev) =>
+                          prev ? { ...prev, status: "active" } : null
+                        );
                       }}
                     >
                       Activer
@@ -1449,11 +1629,14 @@ export const AdminDashboardPage: React.FC = () => {
 
               <div className="foodi-dossier-section-card">
                 <h3 className="foodi-dossier-section-title">
-                  <i className="fa-solid fa-chart-line" /> Statistiques & Performances de Course
+                  <i className="fa-solid fa-chart-line" /> Statistiques & Performances de
+                  Course
                 </h3>
                 <div className="foodi-driver-stats-grid">
                   <div className="foodi-driver-stat-pill">
-                    <span className="foodi-driver-stat-num">{activeDriverDossier.assignedOrdersCount ?? 0}</span>
+                    <span className="foodi-driver-stat-num">
+                      {activeDriverDossier.assignedOrdersCount ?? 0}
+                    </span>
                     <span className="foodi-driver-stat-lbl">Commandes Reçues</span>
                   </div>
                   <div className="foodi-driver-stat-pill">
@@ -1465,7 +1648,11 @@ export const AdminDashboardPage: React.FC = () => {
                   <div className="foodi-driver-stat-pill">
                     <span className="foodi-driver-stat-num">
                       {(activeDriverDossier.assignedOrdersCount ?? 0) > 0
-                        ? `${Math.round((activeDriverDossier.totalDeliveries / (activeDriverDossier.assignedOrdersCount || 1)) * 100)}%`
+                        ? `${Math.round(
+                            (activeDriverDossier.totalDeliveries /
+                              (activeDriverDossier.assignedOrdersCount || 1)) *
+                              100
+                          )}%`
                         : "100%"}
                     </span>
                     <span className="foodi-driver-stat-lbl">Taux de Complétion</span>
@@ -1482,7 +1669,8 @@ export const AdminDashboardPage: React.FC = () => {
               <div className="foodi-dossier-grid">
                 <div className="foodi-dossier-section-card">
                   <h3 className="foodi-dossier-section-title">
-                    <i className="fa-solid fa-user-pen" /> Informations du Livreur (Modifiables dans le Dossier)
+                    <i className="fa-solid fa-user-pen" /> Informations du Livreur
+                    (Modifiables dans le Dossier)
                   </h3>
                   <div className="foodi-dossier-fields-list">
                     <div className="foodi-dossier-field-item">
@@ -1490,8 +1678,14 @@ export const AdminDashboardPage: React.FC = () => {
                       <input
                         type="text"
                         className="foodi-dossier-input"
-                        value={driverEditForm ? driverEditForm.fullName : (activeDriverDossier.fullName || "")}
-                        onChange={(e) => handleUpdateDriverField("fullName", e.target.value)}
+                        value={
+                          driverEditForm
+                            ? driverEditForm.fullName
+                            : activeDriverDossier.fullName || ""
+                        }
+                        onChange={(e) =>
+                          handleUpdateDriverField("fullName", e.target.value)
+                        }
                       />
                     </div>
                     <div className="foodi-dossier-field-item">
@@ -1499,7 +1693,11 @@ export const AdminDashboardPage: React.FC = () => {
                       <input
                         type="text"
                         className="foodi-dossier-input"
-                        value={driverEditForm ? driverEditForm.phone : (activeDriverDossier.phone || "")}
+                        value={
+                          driverEditForm
+                            ? driverEditForm.phone
+                            : activeDriverDossier.phone || ""
+                        }
                         onChange={(e) => handleUpdateDriverField("phone", e.target.value)}
                       />
                     </div>
@@ -1508,16 +1706,26 @@ export const AdminDashboardPage: React.FC = () => {
                       <input
                         type="email"
                         className="foodi-dossier-input"
-                        value={driverEditForm ? driverEditForm.email : (activeDriverDossier.email || "")}
+                        value={
+                          driverEditForm
+                            ? driverEditForm.email
+                            : activeDriverDossier.email || ""
+                        }
                         onChange={(e) => handleUpdateDriverField("email", e.target.value)}
                       />
                     </div>
                     <div className="foodi-dossier-field-item">
-                      <span className="foodi-dossier-field-label">Carte d'Identité (CIN)</span>
+                      <span className="foodi-dossier-field-label">
+                        Carte d'Identité (CIN)
+                      </span>
                       <input
                         type="text"
                         className="foodi-dossier-input"
-                        value={driverEditForm ? driverEditForm.cin : (activeDriverDossier.cin || "")}
+                        value={
+                          driverEditForm
+                            ? driverEditForm.cin
+                            : activeDriverDossier.cin || ""
+                        }
                         onChange={(e) => handleUpdateDriverField("cin", e.target.value)}
                       />
                     </div>
@@ -1525,8 +1733,14 @@ export const AdminDashboardPage: React.FC = () => {
                       <span className="foodi-dossier-field-label">Type de véhicule</span>
                       <select
                         className="foodi-dossier-select"
-                        value={driverEditForm ? driverEditForm.vehicleType : (activeDriverDossier.vehicleType || "motorcycle")}
-                        onChange={(e) => handleUpdateDriverField("vehicleType", e.target.value)}
+                        value={
+                          driverEditForm
+                            ? driverEditForm.vehicleType
+                            : activeDriverDossier.vehicleType || "motorcycle"
+                        }
+                        onChange={(e) =>
+                          handleUpdateDriverField("vehicleType", e.target.value)
+                        }
                       >
                         <option value="motorcycle">Moto / Scooter</option>
                         <option value="bicycle">Vélo</option>
@@ -1538,8 +1752,14 @@ export const AdminDashboardPage: React.FC = () => {
                       <input
                         type="text"
                         className="foodi-dossier-input"
-                        value={driverEditForm ? driverEditForm.vehicleBrand : (activeDriverDossier.vehicleBrand || "")}
-                        onChange={(e) => handleUpdateDriverField("vehicleBrand", e.target.value)}
+                        value={
+                          driverEditForm
+                            ? driverEditForm.vehicleBrand
+                            : activeDriverDossier.vehicleBrand || ""
+                        }
+                        onChange={(e) =>
+                          handleUpdateDriverField("vehicleBrand", e.target.value)
+                        }
                       />
                     </div>
                     <div className="foodi-dossier-field-item">
@@ -1547,8 +1767,14 @@ export const AdminDashboardPage: React.FC = () => {
                       <input
                         type="text"
                         className="foodi-dossier-input"
-                        value={driverEditForm ? driverEditForm.vehicleModel : (activeDriverDossier.vehicleModel || "")}
-                        onChange={(e) => handleUpdateDriverField("vehicleModel", e.target.value)}
+                        value={
+                          driverEditForm
+                            ? driverEditForm.vehicleModel
+                            : activeDriverDossier.vehicleModel || ""
+                        }
+                        onChange={(e) =>
+                          handleUpdateDriverField("vehicleModel", e.target.value)
+                        }
                       />
                     </div>
                     <div className="foodi-dossier-field-item">
@@ -1556,8 +1782,14 @@ export const AdminDashboardPage: React.FC = () => {
                       <input
                         type="text"
                         className="foodi-dossier-input"
-                        value={driverEditForm ? driverEditForm.vehiclePlate : (activeDriverDossier.vehiclePlate || "")}
-                        onChange={(e) => handleUpdateDriverField("vehiclePlate", e.target.value)}
+                        value={
+                          driverEditForm
+                            ? driverEditForm.vehiclePlate
+                            : activeDriverDossier.vehiclePlate || ""
+                        }
+                        onChange={(e) =>
+                          handleUpdateDriverField("vehiclePlate", e.target.value)
+                        }
                       />
                     </div>
                     <div className="foodi-dossier-field-item">
@@ -1565,16 +1797,32 @@ export const AdminDashboardPage: React.FC = () => {
                       <input
                         type="text"
                         className="foodi-dossier-input"
-                        value={driverEditForm ? driverEditForm.licenseNumber : (activeDriverDossier.licenseNumber || "")}
-                        onChange={(e) => handleUpdateDriverField("licenseNumber", e.target.value)}
+                        value={
+                          driverEditForm
+                            ? driverEditForm.licenseNumber
+                            : activeDriverDossier.licenseNumber || ""
+                        }
+                        onChange={(e) =>
+                          handleUpdateDriverField("licenseNumber", e.target.value)
+                        }
                       />
                     </div>
                     <div className="foodi-dossier-field-item">
                       <span className="foodi-dossier-field-label">Disponibilité</span>
                       <select
                         className="foodi-dossier-select"
-                        value={driverEditForm ? (driverEditForm.isOnline ? "online" : "offline") : (activeDriverDossier.isOnline ? "online" : "offline")}
-                        onChange={(e) => handleUpdateDriverField("isOnline", e.target.value === "online")}
+                        value={
+                          driverEditForm
+                            ? driverEditForm.isOnline
+                              ? "online"
+                              : "offline"
+                            : activeDriverDossier.isOnline
+                            ? "online"
+                            : "offline"
+                        }
+                        onChange={(e) =>
+                          handleUpdateDriverField("isOnline", e.target.value === "online")
+                        }
                       >
                         <option value="online">En ligne</option>
                         <option value="offline">Hors ligne</option>
@@ -1584,7 +1832,11 @@ export const AdminDashboardPage: React.FC = () => {
                       <span className="foodi-dossier-field-label">Statut Administratif</span>
                       <select
                         className="foodi-dossier-select"
-                        value={driverEditForm ? driverEditForm.status : activeDriverDossier.status}
+                        value={
+                          driverEditForm
+                            ? driverEditForm.status
+                            : activeDriverDossier.status
+                        }
                         onChange={(e) => handleUpdateDriverField("status", e.target.value)}
                       >
                         <option value="active">Validé</option>
@@ -1593,7 +1845,9 @@ export const AdminDashboardPage: React.FC = () => {
                       </select>
                     </div>
                     <div className="foodi-dossier-field-item">
-                      <span className="foodi-dossier-field-label">Position GPS (Google Maps)</span>
+                      <span className="foodi-dossier-field-label">
+                        Position GPS (Google Maps)
+                      </span>
                       <span className="foodi-dossier-field-value">
                         <a
                           href={`https://www.google.com/maps?q=${activeDriverDossier.lat},${activeDriverDossier.lng}`}
@@ -1610,85 +1864,156 @@ export const AdminDashboardPage: React.FC = () => {
 
                 <div className="foodi-dossier-section-card">
                   <h3 className="foodi-dossier-section-title">
-                    <i className="fa-solid fa-file-shield" /> Pièces Justificatives (Cliquer pour Agrandir)
+                    <i className="fa-solid fa-file-shield" /> Pièces Justificatives (Cliquer
+                    pour Agrandir)
                   </h3>
                   <div className="foodi-doc-preview-grid">
-                    <div className="foodi-doc-card-box">
-                      <div
-                        className="foodi-doc-card-thumb"
-                        onClick={() => setZoomImage({ title: `CIN Recto : ${activeDriverDossier.fullName}`, url: activeDriverDossier.documents?.cinPhotoUrl || "/images/auth/phone-login.png" })}
-                      >
-                        <img src={activeDriverDossier.documents?.cinPhotoUrl || "/images/auth/phone-login.png"} alt="CIN Recto" />
+                    {activeDriverDossier.documents?.cinPhotoUrl && (
+                      <div className="foodi-doc-card-box">
+                        <div
+                          className="foodi-doc-card-thumb"
+                          onClick={() =>
+                            setZoomImage({
+                              title: `CIN Recto : ${activeDriverDossier.fullName}`,
+                              url: activeDriverDossier.documents.cinPhotoUrl
+                            })
+                          }
+                        >
+                          <img
+                            src={activeDriverDossier.documents.cinPhotoUrl}
+                            alt="CIN Recto"
+                          />
+                        </div>
+                        <div className="foodi-doc-card-title">CIN (Recto)</div>
+                        <button
+                          type="button"
+                          className="foodi-btn-admin-action outline"
+                          onClick={() =>
+                            setZoomImage({
+                              title: `CIN Recto : ${activeDriverDossier.fullName}`,
+                              url: activeDriverDossier.documents.cinPhotoUrl
+                            })
+                          }
+                        >
+                          Zoom
+                        </button>
                       </div>
-                      <div className="foodi-doc-card-title">CIN (Recto)</div>
-                      <button
-                        type="button"
-                        className="foodi-btn-admin-action outline"
-                        onClick={() => setZoomImage({ title: `CIN Recto : ${activeDriverDossier.fullName}`, url: activeDriverDossier.documents?.cinPhotoUrl || "/images/auth/phone-login.png" })}
-                      >
-                        Zoom
-                      </button>
-                    </div>
+                    )}
 
-                    <div className="foodi-doc-card-box">
-                      <div
-                        className="foodi-doc-card-thumb"
-                        onClick={() => setZoomImage({ title: `Permis de Conduire : ${activeDriverDossier.fullName}`, url: activeDriverDossier.documents?.licensePhotoUrl || "/images/auth/phone-register.jpg" })}
-                      >
-                        <img src={activeDriverDossier.documents?.licensePhotoUrl || "/images/auth/phone-register.jpg"} alt="Permis" />
+                    {activeDriverDossier.documents?.licensePhotoUrl && (
+                      <div className="foodi-doc-card-box">
+                        <div
+                          className="foodi-doc-card-thumb"
+                          onClick={() =>
+                            setZoomImage({
+                              title: `Permis de Conduire : ${activeDriverDossier.fullName}`,
+                              url: activeDriverDossier.documents.licensePhotoUrl
+                            })
+                          }
+                        >
+                          <img
+                            src={activeDriverDossier.documents.licensePhotoUrl}
+                            alt="Permis"
+                          />
+                        </div>
+                        <div className="foodi-doc-card-title">Permis de Conduire</div>
+                        <button
+                          type="button"
+                          className="foodi-btn-admin-action outline"
+                          onClick={() =>
+                            setZoomImage({
+                              title: `Permis de Conduire : ${activeDriverDossier.fullName}`,
+                              url: activeDriverDossier.documents.licensePhotoUrl
+                            })
+                          }
+                        >
+                          Zoom
+                        </button>
                       </div>
-                      <div className="foodi-doc-card-title">Permis de Conduire</div>
-                      <button
-                        type="button"
-                        className="foodi-btn-admin-action outline"
-                        onClick={() => setZoomImage({ title: `Permis de Conduire : ${activeDriverDossier.fullName}`, url: activeDriverDossier.documents?.licensePhotoUrl || "/images/auth/phone-register.jpg" })}
-                      >
-                        Zoom
-                      </button>
-                    </div>
+                    )}
 
-                    <div className="foodi-doc-card-box">
-                      <div
-                        className="foodi-doc-card-thumb"
-                        onClick={() => setZoomImage({ title: `Carte Grise : ${activeDriverDossier.fullName}`, url: activeDriverDossier.documents?.registrationCardUrl || "/images/auth/adphonee.jpg" })}
-                      >
-                        <img src={activeDriverDossier.documents?.registrationCardUrl || "/images/auth/adphonee.jpg"} alt="Carte Grise" />
+                    {activeDriverDossier.documents?.registrationCardUrl && (
+                      <div className="foodi-doc-card-box">
+                        <div
+                          className="foodi-doc-card-thumb"
+                          onClick={() =>
+                            setZoomImage({
+                              title: `Carte Grise : ${activeDriverDossier.fullName}`,
+                              url: activeDriverDossier.documents.registrationCardUrl
+                            })
+                          }
+                        >
+                          <img
+                            src={activeDriverDossier.documents.registrationCardUrl}
+                            alt="Carte Grise"
+                          />
+                        </div>
+                        <div className="foodi-doc-card-title">Carte Grise Véhicule</div>
+                        <button
+                          type="button"
+                          className="foodi-btn-admin-action outline"
+                          onClick={() =>
+                            setZoomImage({
+                              title: `Carte Grise : ${activeDriverDossier.fullName}`,
+                              url: activeDriverDossier.documents.registrationCardUrl
+                            })
+                          }
+                        >
+                          Zoom
+                        </button>
                       </div>
-                      <div className="foodi-doc-card-title">Carte Grise Véhicule</div>
-                      <button
-                        type="button"
-                        className="foodi-btn-admin-action outline"
-                        onClick={() => setZoomImage({ title: `Carte Grise : ${activeDriverDossier.fullName}`, url: activeDriverDossier.documents?.registrationCardUrl || "/images/auth/adphonee.jpg" })}
-                      >
-                        Zoom
-                      </button>
-                    </div>
+                    )}
 
-                    <div className="foodi-doc-card-box">
-                      <div
-                        className="foodi-doc-card-thumb"
-                        onClick={() => setZoomImage({ title: `Assurance Véhicule : ${activeDriverDossier.fullName}`, url: activeDriverDossier.documents?.insuranceUrl || "/images/auth/phone-forgot.png" })}
-                      >
-                        <img src={activeDriverDossier.documents?.insuranceUrl || "/images/auth/phone-forgot.png"} alt="Assurance" />
+                    {activeDriverDossier.documents?.insuranceUrl && (
+                      <div className="foodi-doc-card-box">
+                        <div
+                          className="foodi-doc-card-thumb"
+                          onClick={() =>
+                            setZoomImage({
+                              title: `Assurance Véhicule : ${activeDriverDossier.fullName}`,
+                              url: activeDriverDossier.documents.insuranceUrl
+                            })
+                          }
+                        >
+                          <img
+                            src={activeDriverDossier.documents.insuranceUrl}
+                            alt="Assurance"
+                          />
+                        </div>
+                        <div className="foodi-doc-card-title">Attestation d'Assurance</div>
+                        <button
+                          type="button"
+                          className="foodi-btn-admin-action outline"
+                          onClick={() =>
+                            setZoomImage({
+                              title: `Assurance Véhicule : ${activeDriverDossier.fullName}`,
+                              url: activeDriverDossier.documents.insuranceUrl
+                            })
+                          }
+                        >
+                          Zoom
+                        </button>
                       </div>
-                      <div className="foodi-doc-card-title">Attestation d'Assurance</div>
-                      <button
-                        type="button"
-                        className="foodi-btn-admin-action outline"
-                        onClick={() => setZoomImage({ title: `Assurance Véhicule : ${activeDriverDossier.fullName}`, url: activeDriverDossier.documents?.insuranceUrl || "/images/auth/phone-forgot.png" })}
-                      >
-                        Zoom
-                      </button>
-                    </div>
+                    )}
+
+                    {!activeDriverDossier.documents?.cinPhotoUrl &&
+                      !activeDriverDossier.documents?.licensePhotoUrl &&
+                      !activeDriverDossier.documents?.registrationCardUrl &&
+                      !activeDriverDossier.documents?.insuranceUrl && (
+                        <p style={{ color: "var(--foodi-muted)", fontSize: 13 }}>
+                          Aucune pièce justificative numérisée attachée.
+                        </p>
+                      )}
                   </div>
                 </div>
               </div>
 
               <div className="foodi-dossier-section-card">
                 <h3 className="foodi-dossier-section-title">
-                  <i className="fa-solid fa-comments" /> Avis & Commentaires Clients / Restaurants ({(activeDriverDossier.reviews || []).length})
+                  <i className="fa-solid fa-comments" /> Avis & Commentaires Clients /
+                  Restaurants ({(activeDriverDossier.reviews || []).length})
                 </h3>
-                {(!activeDriverDossier.reviews || activeDriverDossier.reviews.length === 0) ? (
+                {!activeDriverDossier.reviews || activeDriverDossier.reviews.length === 0 ? (
                   <p style={{ color: "var(--foodi-muted)", fontSize: 13, margin: 0 }}>
                     Aucun avis enregistré pour le moment pour ce livreur.
                   </p>
@@ -1697,13 +2022,18 @@ export const AdminDashboardPage: React.FC = () => {
                     {(activeDriverDossier.reviews || []).map((rev) => (
                       <div key={rev.id} className="foodi-driver-review-card">
                         <div className="foodi-driver-review-header">
-                          <span className="foodi-driver-review-author">{rev.author} ({rev.role})</span>
+                          <span className="foodi-driver-review-author">
+                            {rev.author} ({rev.role})
+                          </span>
                           <span className="foodi-driver-review-stars">
-                            {"★".repeat(rev.rating)}{"☆".repeat(5 - rev.rating)}
+                            {"★".repeat(rev.rating)}
+                            {"☆".repeat(5 - rev.rating)}
                           </span>
                         </div>
                         <div className="foodi-driver-review-body">« {rev.comment} »</div>
-                        <div style={{ fontSize: 11, color: "var(--foodi-muted)" }}>{rev.date}</div>
+                        <div style={{ fontSize: 11, color: "var(--foodi-muted)" }}>
+                          {rev.date}
+                        </div>
                       </div>
                     ))}
                   </div>
@@ -1721,20 +2051,43 @@ export const AdminDashboardPage: React.FC = () => {
                     onError={(e) => {
                       (e.target as HTMLImageElement).src = "/images/restaurants/crusti.jpg";
                     }}
-                    onClick={() => setZoomImage({ title: `Logo Restaurant : ${activeRestauDossier.name}`, url: activeRestauDossier.logo })}
+                    onClick={() =>
+                      setZoomImage({
+                        title: `Logo Restaurant : ${activeRestauDossier.name}`,
+                        url: activeRestauDossier.logo
+                      })
+                    }
                   />
                   <div className="foodi-dossier-hero-info">
                     <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                       <h2 className="foodi-dossier-hero-name">{activeRestauDossier.name}</h2>
                       <span className={`foodi-badge-status ${activeRestauDossier.status}`}>
-                        {activeRestauDossier.status === "active" ? "Actif" : activeRestauDossier.status === "pending" ? "En attente" : "Suspendu"}
+                        {activeRestauDossier.status === "active"
+                          ? "Actif"
+                          : activeRestauDossier.status === "pending"
+                          ? "En attente"
+                          : activeRestauDossier.status === "rejected"
+                          ? "Refusé"
+                          : "Suspendu"}
                       </span>
                     </div>
                     <div className="foodi-dossier-hero-sub">
-                      <span>Cuisine : {activeRestauDossier.cuisine}</span> • <span>Gérant : {activeRestauDossier.managerName}</span>
+                      <span>Cuisine : {activeRestauDossier.cuisine}</span> •{" "}
+                      <span>Gérant : {activeRestauDossier.managerName}</span>
                     </div>
-                    <div style={{ fontSize: 13, color: "var(--foodi-muted)", marginTop: 4 }}>
-                      <i className="fa-solid fa-building" /> {(activeRestauDossier.branches || []).length} point(s) de vente à Agadir • RC : {activeRestauDossier.rcNumber} • ICE : {activeRestauDossier.iceNumber}
+                    <div
+                      style={{
+                        fontSize: 13,
+                        color: "var(--foodi-muted)",
+                        marginTop: 4
+                      }}
+                    >
+                      <i className="fa-solid fa-building" />{" "}
+                      {(activeRestauDossier.branches || []).length} point(s) de vente à Agadir
+                      {activeRestauDossier.rcNumber &&
+                        ` • RC : ${activeRestauDossier.rcNumber}`}
+                      {activeRestauDossier.iceNumber &&
+                        ` • ICE : ${activeRestauDossier.iceNumber}`}
                     </div>
                   </div>
                 </div>
@@ -1761,7 +2114,9 @@ export const AdminDashboardPage: React.FC = () => {
                         className="foodi-btn-admin-action danger"
                         onClick={() => {
                           handleUpdateRestaurantStatus(activeRestauDossier.id, "rejected");
-                          setRestauEditForm((prev) => prev ? { ...prev, status: "rejected" } : null);
+                          setRestauEditForm((prev) =>
+                            prev ? { ...prev, status: "rejected" } : null
+                          );
                         }}
                       >
                         Refuser
@@ -1771,7 +2126,9 @@ export const AdminDashboardPage: React.FC = () => {
                         className="foodi-btn-admin-action success"
                         onClick={() => {
                           handleUpdateRestaurantStatus(activeRestauDossier.id, "active");
-                          setRestauEditForm((prev) => prev ? { ...prev, status: "active" } : null);
+                          setRestauEditForm((prev) =>
+                            prev ? { ...prev, status: "active" } : null
+                          );
                         }}
                       >
                         Valider
@@ -1784,19 +2141,24 @@ export const AdminDashboardPage: React.FC = () => {
                       className="foodi-btn-admin-action warning"
                       onClick={() => {
                         handleUpdateRestaurantStatus(activeRestauDossier.id, "suspended");
-                        setRestauEditForm((prev) => prev ? { ...prev, status: "suspended" } : null);
+                        setRestauEditForm((prev) =>
+                          prev ? { ...prev, status: "suspended" } : null
+                        );
                       }}
                     >
                       Suspendre
                     </button>
                   )}
-                  {(restauEditForm?.status || activeRestauDossier.status) === "suspended" && (
+                  {(restauEditForm?.status || activeRestauDossier.status) ===
+                    "suspended" && (
                     <button
                       type="button"
                       className="foodi-btn-admin-action success"
                       onClick={() => {
                         handleUpdateRestaurantStatus(activeRestauDossier.id, "active");
-                        setRestauEditForm((prev) => prev ? { ...prev, status: "active" } : null);
+                        setRestauEditForm((prev) =>
+                          prev ? { ...prev, status: "active" } : null
+                        );
                       }}
                     >
                       Activer
@@ -1808,7 +2170,8 @@ export const AdminDashboardPage: React.FC = () => {
               <div className="foodi-dossier-grid">
                 <div className="foodi-dossier-section-card">
                   <h3 className="foodi-dossier-section-title">
-                    <i className="fa-solid fa-map-location-dot" /> Points de Vente & Succursales Agadir
+                    <i className="fa-solid fa-map-location-dot" /> Points de Vente &
+                    Succursales Agadir
                   </h3>
                   <div className="foodi-admin-table-container">
                     <table className="foodi-admin-table">
@@ -1823,9 +2186,13 @@ export const AdminDashboardPage: React.FC = () => {
                       <tbody>
                         {(activeRestauDossier.branches || []).map((b) => (
                           <tr key={b.id}>
-                            <td><strong>{b.name}</strong></td>
+                            <td>
+                              <strong>{b.name}</strong>
+                            </td>
                             <td>{b.neighborhood}</td>
-                            <td>{b.lat}, {b.lng}</td>
+                            <td>
+                              {b.lat}, {b.lng}
+                            </td>
                             <td>{b.phone}</td>
                           </tr>
                         ))}
@@ -1836,7 +2203,8 @@ export const AdminDashboardPage: React.FC = () => {
 
                 <div className="foodi-dossier-section-card">
                   <h3 className="foodi-dossier-section-title">
-                    <i className="fa-solid fa-store" /> Informations & Paramétrage Établissement
+                    <i className="fa-solid fa-store" /> Informations & Paramétrage
+                    Établissement
                   </h3>
                   <div className="foodi-dossier-fields-list">
                     <div className="foodi-dossier-field-item">
@@ -1844,7 +2212,11 @@ export const AdminDashboardPage: React.FC = () => {
                       <input
                         type="text"
                         className="foodi-dossier-input"
-                        value={restauEditForm ? restauEditForm.name : (activeRestauDossier.name || "")}
+                        value={
+                          restauEditForm
+                            ? restauEditForm.name
+                            : activeRestauDossier.name || ""
+                        }
                         onChange={(e) => handleUpdateRestauField("name", e.target.value)}
                       />
                     </div>
@@ -1853,8 +2225,14 @@ export const AdminDashboardPage: React.FC = () => {
                       <input
                         type="text"
                         className="foodi-dossier-input"
-                        value={restauEditForm ? restauEditForm.managerName : (activeRestauDossier.managerName || "")}
-                        onChange={(e) => handleUpdateRestauField("managerName", e.target.value)}
+                        value={
+                          restauEditForm
+                            ? restauEditForm.managerName
+                            : activeRestauDossier.managerName || ""
+                        }
+                        onChange={(e) =>
+                          handleUpdateRestauField("managerName", e.target.value)
+                        }
                       />
                     </div>
                     <div className="foodi-dossier-field-item">
@@ -1862,7 +2240,11 @@ export const AdminDashboardPage: React.FC = () => {
                       <input
                         type="text"
                         className="foodi-dossier-input"
-                        value={restauEditForm ? restauEditForm.phone : (activeRestauDossier.phone || "")}
+                        value={
+                          restauEditForm
+                            ? restauEditForm.phone
+                            : activeRestauDossier.phone || ""
+                        }
                         onChange={(e) => handleUpdateRestauField("phone", e.target.value)}
                       />
                     </div>
@@ -1871,7 +2253,11 @@ export const AdminDashboardPage: React.FC = () => {
                       <input
                         type="email"
                         className="foodi-dossier-input"
-                        value={restauEditForm ? restauEditForm.email : (activeRestauDossier.email || "")}
+                        value={
+                          restauEditForm
+                            ? restauEditForm.email
+                            : activeRestauDossier.email || ""
+                        }
                         onChange={(e) => handleUpdateRestauField("email", e.target.value)}
                       />
                     </div>
@@ -1880,7 +2266,11 @@ export const AdminDashboardPage: React.FC = () => {
                       <input
                         type="text"
                         className="foodi-dossier-input"
-                        value={restauEditForm ? restauEditForm.cuisine : (activeRestauDossier.cuisine || "")}
+                        value={
+                          restauEditForm
+                            ? restauEditForm.cuisine
+                            : activeRestauDossier.cuisine || ""
+                        }
                         onChange={(e) => handleUpdateRestauField("cuisine", e.target.value)}
                       />
                     </div>
@@ -1889,8 +2279,14 @@ export const AdminDashboardPage: React.FC = () => {
                       <input
                         type="text"
                         className="foodi-dossier-input"
-                        value={restauEditForm ? restauEditForm.neighborhood : (activeRestauDossier.neighborhood || "")}
-                        onChange={(e) => handleUpdateRestauField("neighborhood", e.target.value)}
+                        value={
+                          restauEditForm
+                            ? restauEditForm.neighborhood
+                            : activeRestauDossier.neighborhood || ""
+                        }
+                        onChange={(e) =>
+                          handleUpdateRestauField("neighborhood", e.target.value)
+                        }
                       />
                     </div>
                     <div className="foodi-dossier-field-item">
@@ -1898,7 +2294,11 @@ export const AdminDashboardPage: React.FC = () => {
                       <input
                         type="text"
                         className="foodi-dossier-input"
-                        value={restauEditForm ? restauEditForm.address : (activeRestauDossier.address || "")}
+                        value={
+                          restauEditForm
+                            ? restauEditForm.address
+                            : activeRestauDossier.address || ""
+                        }
                         onChange={(e) => handleUpdateRestauField("address", e.target.value)}
                       />
                     </div>
@@ -1907,7 +2307,11 @@ export const AdminDashboardPage: React.FC = () => {
                       <input
                         type="text"
                         className="foodi-dossier-input"
-                        value={restauEditForm ? restauEditForm.rcNumber : (activeRestauDossier.rcNumber || "")}
+                        value={
+                          restauEditForm
+                            ? restauEditForm.rcNumber
+                            : activeRestauDossier.rcNumber || ""
+                        }
                         onChange={(e) => handleUpdateRestauField("rcNumber", e.target.value)}
                       />
                     </div>
@@ -1916,25 +2320,48 @@ export const AdminDashboardPage: React.FC = () => {
                       <input
                         type="text"
                         className="foodi-dossier-input"
-                        value={restauEditForm ? restauEditForm.iceNumber : (activeRestauDossier.iceNumber || "")}
-                        onChange={(e) => handleUpdateRestauField("iceNumber", e.target.value)}
+                        value={
+                          restauEditForm
+                            ? restauEditForm.iceNumber
+                            : activeRestauDossier.iceNumber || ""
+                        }
+                        onChange={(e) =>
+                          handleUpdateRestauField("iceNumber", e.target.value)
+                        }
                       />
                     </div>
                     <div className="foodi-dossier-field-item">
-                      <span className="foodi-dossier-field-label">Taux Commission Foodi (%)</span>
+                      <span className="foodi-dossier-field-label">
+                        Taux Commission Foodi (%)
+                      </span>
                       <input
                         type="number"
                         className="foodi-dossier-input"
-                        value={restauEditForm ? restauEditForm.commissionRate : (activeRestauDossier.commissionRate ?? 15)}
-                        onChange={(e) => handleUpdateRestauField("commissionRate", Number(e.target.value))}
+                        value={
+                          restauEditForm
+                            ? restauEditForm.commissionRate
+                            : activeRestauDossier.commissionRate ?? 15
+                        }
+                        onChange={(e) =>
+                          handleUpdateRestauField("commissionRate", Number(e.target.value))
+                        }
                       />
                     </div>
                     <div className="foodi-dossier-field-item">
                       <span className="foodi-dossier-field-label">Mode Livraison</span>
                       <select
                         className="foodi-dossier-select"
-                        value={restauEditForm ? restauEditForm.deliveryPricingMode : (activeRestauDossier.deliveryPricingMode || "km")}
-                        onChange={(e) => handleUpdateRestauField("deliveryPricingMode", e.target.value as any)}
+                        value={
+                          restauEditForm
+                            ? restauEditForm.deliveryPricingMode
+                            : activeRestauDossier.deliveryPricingMode || "km"
+                        }
+                        onChange={(e) =>
+                          handleUpdateRestauField(
+                            "deliveryPricingMode",
+                            e.target.value as any
+                          )
+                        }
                       >
                         <option value="km">Tarif au Km (4 DH/km)</option>
                         <option value="fixed">Frais Fixe Partenaire</option>
@@ -1945,25 +2372,48 @@ export const AdminDashboardPage: React.FC = () => {
                       <input
                         type="number"
                         className="foodi-dossier-input"
-                        value={restauEditForm ? restauEditForm.customDeliveryFee : (activeRestauDossier.customDeliveryFee ?? 12)}
-                        onChange={(e) => handleUpdateRestauField("customDeliveryFee", Number(e.target.value))}
+                        value={
+                          restauEditForm
+                            ? restauEditForm.customDeliveryFee
+                            : activeRestauDossier.customDeliveryFee ?? 12
+                        }
+                        onChange={(e) =>
+                          handleUpdateRestauField(
+                            "customDeliveryFee",
+                            Number(e.target.value)
+                          )
+                        }
                       />
                     </div>
                     <div className="foodi-dossier-field-item">
-                      <span className="foodi-dossier-field-label">Temps Moyen Préparation (min)</span>
+                      <span className="foodi-dossier-field-label">
+                        Temps Moyen Préparation (min)
+                      </span>
                       <input
                         type="number"
                         className="foodi-dossier-input"
-                        value={restauEditForm ? restauEditForm.avgPrepMinutes : (activeRestauDossier.avgPrepMinutes ?? 20)}
-                        onChange={(e) => handleUpdateRestauField("avgPrepMinutes", Number(e.target.value))}
+                        value={
+                          restauEditForm
+                            ? restauEditForm.avgPrepMinutes
+                            : activeRestauDossier.avgPrepMinutes ?? 20
+                        }
+                        onChange={(e) =>
+                          handleUpdateRestauField("avgPrepMinutes", Number(e.target.value))
+                        }
                       />
                     </div>
                     <div className="foodi-dossier-field-item">
                       <span className="foodi-dossier-field-label">Statut Partenaire</span>
                       <select
                         className="foodi-dossier-select"
-                        value={restauEditForm ? restauEditForm.status : activeRestauDossier.status}
-                        onChange={(e) => handleUpdateRestauField("status", e.target.value as any)}
+                        value={
+                          restauEditForm
+                            ? restauEditForm.status
+                            : activeRestauDossier.status
+                        }
+                        onChange={(e) =>
+                          handleUpdateRestauField("status", e.target.value as any)
+                        }
                       >
                         <option value="active">Actif</option>
                         <option value="pending">En attente</option>
@@ -1980,7 +2430,9 @@ export const AdminDashboardPage: React.FC = () => {
                 <div className="foodi-admin-kpi-card">
                   <div className="foodi-admin-kpi-header">
                     <span className="foodi-admin-kpi-label">Volume total</span>
-                    <div className="foodi-admin-kpi-icon"><i className="fa-solid fa-wallet" /></div>
+                    <div className="foodi-admin-kpi-icon">
+                      <i className="fa-solid fa-wallet" />
+                    </div>
                   </div>
                   <span className="foodi-admin-kpi-val">{totalRevenue} DH</span>
                   <span className="foodi-admin-kpi-sub">Plateforme Foodi Agadir</span>
@@ -1989,18 +2441,27 @@ export const AdminDashboardPage: React.FC = () => {
                 <div className="foodi-admin-kpi-card">
                   <div className="foodi-admin-kpi-header">
                     <span className="foodi-admin-kpi-label">Commissions nettes</span>
-                    <div className="foodi-admin-kpi-icon"><i className="fa-solid fa-coins" /></div>
+                    <div className="foodi-admin-kpi-icon">
+                      <i className="fa-solid fa-coins" />
+                    </div>
                   </div>
-                  <span className="foodi-admin-kpi-val" style={{ color: "var(--foodi-orange)" }}>
+                  <span
+                    className="foodi-admin-kpi-val"
+                    style={{ color: "var(--foodi-orange)" }}
+                  >
                     {totalFoodiCommission} DH
                   </span>
-                  <span className="foodi-admin-kpi-sub">{pricingSettings.defaultCommissionRate}% perçus</span>
+                  <span className="foodi-admin-kpi-sub">
+                    {pricingSettings.defaultCommissionRate}% perçus
+                  </span>
                 </div>
 
                 <div className="foodi-admin-kpi-card">
                   <div className="foodi-admin-kpi-header">
                     <span className="foodi-admin-kpi-label">Flotte livreurs</span>
-                    <div className="foodi-admin-kpi-icon"><i className="fa-solid fa-motorcycle" /></div>
+                    <div className="foodi-admin-kpi-icon">
+                      <i className="fa-solid fa-motorcycle" />
+                    </div>
                   </div>
                   <span className="foodi-admin-kpi-val">
                     {onlineCouriersCount} / {couriers.length}
@@ -2011,7 +2472,9 @@ export const AdminDashboardPage: React.FC = () => {
                 <div className="foodi-admin-kpi-card">
                   <div className="foodi-admin-kpi-header">
                     <span className="foodi-admin-kpi-label">Restaurants ouverts</span>
-                    <div className="foodi-admin-kpi-icon"><i className="fa-solid fa-shop" /></div>
+                    <div className="foodi-admin-kpi-icon">
+                      <i className="fa-solid fa-shop" />
+                    </div>
                   </div>
                   <span className="foodi-admin-kpi-val">
                     {restaurants.filter((r) => r.status === "active").length}
@@ -2023,7 +2486,8 @@ export const AdminDashboardPage: React.FC = () => {
               <div className="foodi-admin-card">
                 <div className="foodi-admin-card-header">
                   <h3 className="foodi-admin-card-title">
-                    <i className="fa-solid fa-motorcycle" /> Flotte des Coursiers en Circulation (Agadir)
+                    <i className="fa-solid fa-motorcycle" /> Flotte des Coursiers en
+                    Circulation (Agadir)
                   </h3>
                   <button
                     type="button"
@@ -2034,42 +2498,185 @@ export const AdminDashboardPage: React.FC = () => {
                   </button>
                 </div>
 
+                {couriers.length === 0 ? (
+                  <div
+                    style={{
+                      textAlign: "center",
+                      padding: "32px 20px",
+                      color: "var(--foodi-muted)"
+                    }}
+                  >
+                    Aucun coursier enregistré pour le moment.
+                  </div>
+                ) : (
+                  <div className="foodi-admin-table-container">
+                    <table className="foodi-admin-table">
+                      <thead>
+                        <tr>
+                          <th>Coursier</th>
+                          <th>Disponibilité</th>
+                          <th>Véhicule</th>
+                          <th>Position (Maps)</th>
+                          <th>Note</th>
+                          <th>Action</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {couriers.slice(0, 6).map((c) => (
+                          <tr key={c.id}>
+                            <td>
+                              <div className="foodi-admin-entity-cell">
+                                <div
+                                  className="foodi-admin-entity-avatar"
+                                  onClick={() =>
+                                    setZoomImage({
+                                      title: `Photo profil : ${c.fullName}`,
+                                      url: c.photoUrl
+                                    })
+                                  }
+                                >
+                                  <img src={c.photoUrl} alt={c.fullName} />
+                                </div>
+                                <div>
+                                  <div
+                                    className="foodi-admin-entity-name"
+                                    style={{ cursor: "pointer" }}
+                                    onClick={() => handleOpenDriverDossier(c.id)}
+                                  >
+                                    {c.fullName}
+                                  </div>
+                                  <div className="foodi-admin-entity-sub">{c.phone}</div>
+                                </div>
+                              </div>
+                            </td>
+                            <td>
+                              <span
+                                className={`foodi-badge-status ${
+                                  c.isOnline ? "active" : "suspended"
+                                }`}
+                              >
+                                <i
+                                  className="fa-solid fa-circle"
+                                  style={{ fontSize: 7 }}
+                                />
+                                {c.isOnline ? "En ligne" : "Hors ligne"}
+                              </span>
+                            </td>
+                            <td>
+                              {c.vehicleBrand} {c.vehicleModel} ({c.vehiclePlate})
+                            </td>
+                            <td>
+                              <a
+                                href={`https://www.google.com/maps?q=${c.lat},${c.lng}`}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="foodi-btn-maps"
+                              >
+                                <i className="fa-solid fa-location-dot" />
+                                <span>Maps</span>
+                              </a>
+                            </td>
+                            <td>
+                              <strong>{c.rating}★</strong> ({c.totalDeliveries} courses)
+                            </td>
+                            <td>
+                              <button
+                                type="button"
+                                className="foodi-btn-admin-action outline"
+                                onClick={() => handleOpenDriverDossier(c.id)}
+                              >
+                                Dossier
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </>
+          ) : activeTab === "livreurs" ? (
+            <div className="foodi-admin-card">
+              <div className="foodi-admin-card-header">
+                <h3 className="foodi-admin-card-title">
+                  <i className="fa-solid fa-motorcycle" /> Flotte Agadir (
+                  {filteredCouriers.length} Coursiers)
+                </h3>
+              </div>
+
+              {filteredCouriers.length === 0 ? (
+                <div
+                  style={{
+                    textAlign: "center",
+                    padding: "40px 20px",
+                    color: "var(--foodi-muted)"
+                  }}
+                >
+                  Aucun coursier trouvé.
+                </div>
+              ) : (
                 <div className="foodi-admin-table-container">
                   <table className="foodi-admin-table">
                     <thead>
                       <tr>
-                        <th>Coursier</th>
+                        <th>Livreur</th>
                         <th>Disponibilité</th>
-                        <th>Véhicule</th>
-                        <th>Position (Maps)</th>
-                        <th>Note</th>
-                        <th>Action</th>
+                        <th>Véhicule & Plaque</th>
+                        <th>Position GPS</th>
+                        <th>Livraisons</th>
+                        <th>Statut</th>
+                        <th>Actions</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {couriers.slice(0, 6).map((c) => (
+                      {filteredCouriers.map((c) => (
                         <tr key={c.id}>
                           <td>
                             <div className="foodi-admin-entity-cell">
                               <div
                                 className="foodi-admin-entity-avatar"
-                                onClick={() => setZoomImage({ title: `Photo profil : ${c.fullName}`, url: c.photoUrl })}
+                                onClick={() =>
+                                  setZoomImage({
+                                    title: `Photo profil : ${c.fullName}`,
+                                    url: c.photoUrl
+                                  })
+                                }
                               >
                                 <img src={c.photoUrl} alt={c.fullName} />
                               </div>
                               <div>
-                                <div className="foodi-admin-entity-name" style={{ cursor: "pointer" }} onClick={() => handleOpenDriverDossier(c.id)}>{c.fullName}</div>
-                                <div className="foodi-admin-entity-sub">{c.phone}</div>
+                                <div
+                                  className="foodi-admin-entity-name"
+                                  style={{ cursor: "pointer" }}
+                                  onClick={() => handleOpenDriverDossier(c.id)}
+                                >
+                                  {c.fullName}
+                                </div>
+                                <div className="foodi-admin-entity-sub">
+                                  {c.phone} • CIN : {c.cin}
+                                </div>
                               </div>
                             </div>
                           </td>
                           <td>
-                            <span className={`foodi-badge-status ${c.isOnline ? "active" : "suspended"}`}>
+                            <span
+                              className={`foodi-badge-status ${
+                                c.isOnline ? "active" : "suspended"
+                              }`}
+                            >
                               <i className="fa-solid fa-circle" style={{ fontSize: 7 }} />
                               {c.isOnline ? "En ligne" : "Hors ligne"}
                             </span>
                           </td>
-                          <td>{c.vehicleBrand} {c.vehicleModel} ({c.vehiclePlate})</td>
+                          <td>
+                            <strong>
+                              {c.vehicleBrand} {c.vehicleModel}
+                            </strong>
+                            <div style={{ fontSize: 11, color: "var(--foodi-muted)" }}>
+                              {c.vehiclePlate}
+                            </div>
+                          </td>
                           <td>
                             <a
                               href={`https://www.google.com/maps?q=${c.lat},${c.lng}`}
@@ -2081,7 +2688,20 @@ export const AdminDashboardPage: React.FC = () => {
                               <span>Maps</span>
                             </a>
                           </td>
-                          <td><strong>{c.rating}★</strong> ({c.totalDeliveries} courses)</td>
+                          <td>
+                            <strong>{c.totalDeliveries}</strong> ({c.rating}★)
+                          </td>
+                          <td>
+                            <span className={`foodi-badge-status ${c.status}`}>
+                              {c.status === "active"
+                                ? "Validé"
+                                : c.status === "pending"
+                                ? "En attente"
+                                : c.status === "rejected"
+                                ? "Refusé"
+                                : "Suspendu"}
+                            </span>
+                          </td>
                           <td>
                             <button
                               type="button"
@@ -2096,93 +2716,21 @@ export const AdminDashboardPage: React.FC = () => {
                     </tbody>
                   </table>
                 </div>
-              </div>
-            </>
-          ) : activeTab === "livreurs" ? (
-            <div className="foodi-admin-card">
-              <div className="foodi-admin-card-header">
-                <h3 className="foodi-admin-card-title">
-                  <i className="fa-solid fa-motorcycle" /> Flotte Agadir (20 Coursiers en Circulation)
-                </h3>
-              </div>
-
-              <div className="foodi-admin-table-container">
-                <table className="foodi-admin-table">
-                  <thead>
-                    <tr>
-                      <th>Livreur</th>
-                      <th>Disponibilité</th>
-                      <th>Véhicule & Plaque</th>
-                      <th>Position GPS</th>
-                      <th>Livraisons</th>
-                      <th>Statut</th>
-                      <th>Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {filteredCouriers.map((c) => (
-                      <tr key={c.id}>
-                        <td>
-                          <div className="foodi-admin-entity-cell">
-                            <div
-                              className="foodi-admin-entity-avatar"
-                              onClick={() => setZoomImage({ title: `Photo profil : ${c.fullName}`, url: c.photoUrl })}
-                            >
-                              <img src={c.photoUrl} alt={c.fullName} />
-                            </div>
-                            <div>
-                              <div className="foodi-admin-entity-name" style={{ cursor: "pointer" }} onClick={() => handleOpenDriverDossier(c.id)}>{c.fullName}</div>
-                              <div className="foodi-admin-entity-sub">{c.phone} • CIN : {c.cin}</div>
-                            </div>
-                          </div>
-                        </td>
-                        <td>
-                          <span className={`foodi-badge-status ${c.isOnline ? "active" : "suspended"}`}>
-                            <i className="fa-solid fa-circle" style={{ fontSize: 7 }} />
-                            {c.isOnline ? "En ligne" : "Hors ligne"}
-                          </span>
-                        </td>
-                        <td>
-                          <strong>{c.vehicleBrand} {c.vehicleModel}</strong>
-                          <div style={{ fontSize: 11, color: "var(--foodi-muted)" }}>{c.vehiclePlate}</div>
-                        </td>
-                        <td>
-                          <a
-                            href={`https://www.google.com/maps?q=${c.lat},${c.lng}`}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="foodi-btn-maps"
-                          >
-                            <i className="fa-solid fa-location-dot" />
-                            <span>Maps</span>
-                          </a>
-                        </td>
-                        <td><strong>{c.totalDeliveries}</strong> ({c.rating}★)</td>
-                        <td>
-                          <span className={`foodi-badge-status ${c.status}`}>
-                            {c.status === "active" ? "Validé" : c.status === "pending" ? "En attente" : "Suspendu"}
-                          </span>
-                        </td>
-                        <td>
-                          <button
-                            type="button"
-                            className="foodi-btn-admin-action outline"
-                            onClick={() => handleOpenDriverDossier(c.id)}
-                          >
-                            Dossier
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              )}
             </div>
           ) : activeTab === "dossiers_livreurs" ? (
             <div className="foodi-admin-card">
-              <div className="foodi-admin-card-header" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <div
+                className="foodi-admin-card-header"
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center"
+                }}
+              >
                 <h3 className="foodi-admin-card-title">
-                  <i className="fa-solid fa-id-card" /> Candidatures Livreurs à Examiner ({pendingCouriers.length})
+                  <i className="fa-solid fa-id-card" /> Candidatures Livreurs à Examiner (
+                  {pendingCouriers.length})
                 </h3>
                 <button
                   type="button"
@@ -2194,9 +2742,20 @@ export const AdminDashboardPage: React.FC = () => {
               </div>
 
               {pendingCouriers.length === 0 ? (
-                <div style={{ textAlign: "center", padding: "40px 20px", color: "var(--foodi-muted)" }}>
-                  <i className="fa-solid fa-circle-check" style={{ fontSize: 32, color: "#10B981", marginBottom: 10 }} />
-                  <p style={{ margin: 0, fontWeight: 700 }}>Toutes les candidatures de livreurs ont été traitées.</p>
+                <div
+                  style={{
+                    textAlign: "center",
+                    padding: "40px 20px",
+                    color: "var(--foodi-muted)"
+                  }}
+                >
+                  <i
+                    className="fa-solid fa-circle-check"
+                    style={{ fontSize: 32, color: "#10B981", marginBottom: 10 }}
+                  />
+                  <p style={{ margin: 0, fontWeight: 700 }}>
+                    Toutes les candidatures de livreurs ont été traitées.
+                  </p>
                 </div>
               ) : (
                 <div className="foodi-admin-cards-grid">
@@ -2204,25 +2763,61 @@ export const AdminDashboardPage: React.FC = () => {
                     <div key={c.id} className="foodi-admin-item-card">
                       <div className="foodi-admin-item-top">
                         <span className="foodi-badge-status pending">En attente</span>
-                        <span style={{ fontSize: 11, color: "var(--foodi-muted)" }}>{c.appliedDate}</span>
+                        <span style={{ fontSize: 11, color: "var(--foodi-muted)" }}>
+                          {c.appliedDate}
+                        </span>
                       </div>
 
                       <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
                         <img
                           src={c.photoUrl}
                           alt={c.fullName}
-                          style={{ width: 50, height: 50, borderRadius: 12, objectFit: "cover", cursor: "pointer" }}
-                          onClick={() => setZoomImage({ title: `Photo profil : ${c.fullName}`, url: c.photoUrl })}
+                          style={{
+                            width: 50,
+                            height: 50,
+                            borderRadius: 12,
+                            objectFit: "cover",
+                            cursor: "pointer"
+                          }}
+                          onClick={() =>
+                            setZoomImage({
+                              title: `Photo profil : ${c.fullName}`,
+                              url: c.photoUrl
+                            })
+                          }
                         />
                         <div>
-                          <div style={{ fontWeight: 800, fontSize: 15, color: "var(--foodi-charcoal)", cursor: "pointer" }} onClick={() => handleOpenDriverDossier(c.id)}>{c.fullName}</div>
-                          <div style={{ fontSize: 12, color: "var(--foodi-muted)" }}>{c.phone} • {c.email}</div>
+                          <div
+                            style={{
+                              fontWeight: 800,
+                              fontSize: 15,
+                              color: "var(--foodi-charcoal)",
+                              cursor: "pointer"
+                            }}
+                            onClick={() => handleOpenDriverDossier(c.id)}
+                          >
+                            {c.fullName}
+                          </div>
+                          <div style={{ fontSize: 12, color: "var(--foodi-muted)" }}>
+                            {c.phone} • {c.email}
+                          </div>
                         </div>
                       </div>
 
                       <div className="foodi-admin-item-details">
-                        <div>Véhicule : <strong>{c.vehicleBrand} {c.vehicleModel}</strong> ({c.vehiclePlate})</div>
-                        <div>Documents : <strong style={{ color: "#10B981" }}>CIN, Permis, Carte Grise complets</strong></div>
+                        <div>
+                          Véhicule :{" "}
+                          <strong>
+                            {c.vehicleBrand} {c.vehicleModel}
+                          </strong>{" "}
+                          ({c.vehiclePlate})
+                        </div>
+                        <div>
+                          Documents :{" "}
+                          <strong style={{ color: "#10B981" }}>
+                            CIN, Permis, Carte Grise fournis
+                          </strong>
+                        </div>
                       </div>
 
                       <div style={{ display: "flex", gap: 8, marginTop: 4 }}>
@@ -2258,77 +2853,123 @@ export const AdminDashboardPage: React.FC = () => {
             <div className="foodi-admin-card">
               <div className="foodi-admin-card-header">
                 <h3 className="foodi-admin-card-title">
-                  <i className="fa-solid fa-store" /> Établissements Partenaires & Frais de Livraison
+                  <i className="fa-solid fa-store" /> Établissements Partenaires & Frais
+                  de Livraison ({filteredRestaurants.length})
                 </h3>
               </div>
 
-              <div className="foodi-admin-table-container">
-                <table className="foodi-admin-table">
-                  <thead>
-                    <tr>
-                      <th>Restaurant</th>
-                      <th>Quartier Principal</th>
-                      <th>Succursales</th>
-                      <th>Mode Livraison</th>
-                      <th>Frais Actuels</th>
-                      <th>Commission</th>
-                      <th>Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {filteredRestaurants.map((r) => (
-                      <tr key={r.id}>
-                        <td>
-                          <div className="foodi-admin-entity-cell">
-                            <div
-                              className="foodi-admin-entity-avatar"
-                              onClick={() => setZoomImage({ title: `Logo : ${r.name}`, url: r.logo })}
-                            >
-                              <img
-                                src={r.logo}
-                                alt={r.name}
-                                onError={(e) => {
-                                  (e.target as HTMLImageElement).src = "/images/restaurants/crusti.jpg";
-                                }}
-                              />
-                            </div>
-                            <div>
-                              <div className="foodi-admin-entity-name" style={{ cursor: "pointer" }} onClick={() => handleOpenRestauDossier(r.id)}>{r.name}</div>
-                              <div className="foodi-admin-entity-sub">{r.cuisine} • {r.managerName}</div>
-                            </div>
-                          </div>
-                        </td>
-                        <td>{r.neighborhood}</td>
-                        <td><strong>{(r.branches || []).length}</strong> point(s)</td>
-                        <td>
-                          <span className={`foodi-badge-status ${r.deliveryPricingMode === "km" ? "ready" : "cooking"}`}>
-                            {r.deliveryPricingMode === "km" ? "Kilométrique" : "Frais Fixe"}
-                          </span>
-                        </td>
-                        <td>
-                          <strong>{r.deliveryPricingMode === "km" ? "4 DH/km" : `${r.customDeliveryFee} DH`}</strong>
-                        </td>
-                        <td><strong>{r.commissionRate}%</strong></td>
-                        <td>
-                          <button
-                            type="button"
-                            className="foodi-btn-admin-action outline"
-                            onClick={() => handleOpenRestauDossier(r.id)}
-                          >
-                            Dossier
-                          </button>
-                        </td>
+              {filteredRestaurants.length === 0 ? (
+                <div
+                  style={{
+                    textAlign: "center",
+                    padding: "40px 20px",
+                    color: "var(--foodi-muted)"
+                  }}
+                >
+                  Aucun restaurant partenaire trouvé.
+                </div>
+              ) : (
+                <div className="foodi-admin-table-container">
+                  <table className="foodi-admin-table">
+                    <thead>
+                      <tr>
+                        <th>Restaurant</th>
+                        <th>Quartier Principal</th>
+                        <th>Succursales</th>
+                        <th>Mode Livraison</th>
+                        <th>Frais Actuels</th>
+                        <th>Commission</th>
+                        <th>Actions</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                    </thead>
+                    <tbody>
+                      {filteredRestaurants.map((r) => (
+                        <tr key={r.id}>
+                          <td>
+                            <div className="foodi-admin-entity-cell">
+                              <div
+                                className="foodi-admin-entity-avatar"
+                                onClick={() =>
+                                  setZoomImage({ title: `Logo : ${r.name}`, url: r.logo })
+                                }
+                              >
+                                <img
+                                  src={r.logo}
+                                  alt={r.name}
+                                  onError={(e) => {
+                                    (e.target as HTMLImageElement).src =
+                                      "/images/restaurants/crusti.jpg";
+                                  }}
+                                />
+                              </div>
+                              <div>
+                                <div
+                                  className="foodi-admin-entity-name"
+                                  style={{ cursor: "pointer" }}
+                                  onClick={() => handleOpenRestauDossier(r.id)}
+                                >
+                                  {r.name}
+                                </div>
+                                <div className="foodi-admin-entity-sub">
+                                  {r.cuisine} • {r.managerName}
+                                </div>
+                              </div>
+                            </div>
+                          </td>
+                          <td>{r.neighborhood}</td>
+                          <td>
+                            <strong>{(r.branches || []).length}</strong> point(s)
+                          </td>
+                          <td>
+                            <span
+                              className={`foodi-badge-status ${
+                                r.deliveryPricingMode === "km" ? "ready" : "cooking"
+                              }`}
+                            >
+                              {r.deliveryPricingMode === "km"
+                                ? "Kilométrique"
+                                : "Frais Fixe"}
+                            </span>
+                          </td>
+                          <td>
+                            <strong>
+                              {r.deliveryPricingMode === "km"
+                                ? `${pricingSettings.pricePerKm} DH/km`
+                                : `${r.customDeliveryFee} DH`}
+                            </strong>
+                          </td>
+                          <td>
+                            <strong>{r.commissionRate}%</strong>
+                          </td>
+                          <td>
+                            <button
+                              type="button"
+                              className="foodi-btn-admin-action outline"
+                              onClick={() => handleOpenRestauDossier(r.id)}
+                            >
+                              Dossier
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           ) : activeTab === "dossiers_restaurants" ? (
             <div className="foodi-admin-card">
-              <div className="foodi-admin-card-header" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <div
+                className="foodi-admin-card-header"
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center"
+                }}
+              >
                 <h3 className="foodi-admin-card-title">
-                  <i className="fa-solid fa-file-signature" /> Demandes d'Adhésion Restaurants ({pendingRestaurants.length})
+                  <i className="fa-solid fa-file-signature" /> Demandes d'Adhésion
+                  Restaurants ({pendingRestaurants.length})
                 </h3>
                 <button
                   type="button"
@@ -2340,9 +2981,20 @@ export const AdminDashboardPage: React.FC = () => {
               </div>
 
               {pendingRestaurants.length === 0 ? (
-                <div style={{ textAlign: "center", padding: "40px 20px", color: "var(--foodi-muted)" }}>
-                  <i className="fa-solid fa-circle-check" style={{ fontSize: 32, color: "#10B981", marginBottom: 10 }} />
-                  <p style={{ margin: 0, fontWeight: 700 }}>Toutes les demandes de restaurants ont été traitées.</p>
+                <div
+                  style={{
+                    textAlign: "center",
+                    padding: "40px 20px",
+                    color: "var(--foodi-muted)"
+                  }}
+                >
+                  <i
+                    className="fa-solid fa-circle-check"
+                    style={{ fontSize: 32, color: "#10B981", marginBottom: 10 }}
+                  />
+                  <p style={{ margin: 0, fontWeight: 700 }}>
+                    Toutes les demandes de restaurants ont été traitées.
+                  </p>
                 </div>
               ) : (
                 <div className="foodi-admin-cards-grid">
@@ -2350,30 +3002,67 @@ export const AdminDashboardPage: React.FC = () => {
                     <div key={r.id} className="foodi-admin-item-card">
                       <div className="foodi-admin-item-top">
                         <span className="foodi-badge-status pending">En attente</span>
-                        <span style={{ fontSize: 11, color: "var(--foodi-muted)" }}>{r.appliedDate}</span>
+                        <span style={{ fontSize: 11, color: "var(--foodi-muted)" }}>
+                          {r.appliedDate}
+                        </span>
                       </div>
 
                       <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
                         <img
                           src={r.logo}
                           alt={r.name}
-                          style={{ width: 50, height: 50, borderRadius: 12, objectFit: "cover", cursor: "pointer" }}
-                          onError={(e) => {
-                            (e.target as HTMLImageElement).src = "/images/restaurants/crusti.jpg";
+                          style={{
+                            width: 50,
+                            height: 50,
+                            borderRadius: 12,
+                            objectFit: "cover",
+                            cursor: "pointer"
                           }}
-                          onClick={() => setZoomImage({ title: `Logo : ${r.name}`, url: r.logo })}
+                          onError={(e) => {
+                            (e.target as HTMLImageElement).src =
+                              "/images/restaurants/crusti.jpg";
+                          }}
+                          onClick={() =>
+                            setZoomImage({ title: `Logo : ${r.name}`, url: r.logo })
+                          }
                         />
                         <div>
-                          <div style={{ fontWeight: 800, fontSize: 15, color: "var(--foodi-charcoal)", cursor: "pointer" }} onClick={() => handleOpenRestauDossier(r.id)}>{r.name}</div>
-                          <div style={{ fontSize: 12, color: "var(--foodi-muted)" }}>{r.cuisine} • Gérant : {r.managerName}</div>
+                          <div
+                            style={{
+                              fontWeight: 800,
+                              fontSize: 15,
+                              color: "var(--foodi-charcoal)",
+                              cursor: "pointer"
+                            }}
+                            onClick={() => handleOpenRestauDossier(r.id)}
+                          >
+                            {r.name}
+                          </div>
+                          <div style={{ fontSize: 12, color: "var(--foodi-muted)" }}>
+                            {r.cuisine} • Gérant : {r.managerName}
+                          </div>
                         </div>
                       </div>
 
                       <div className="foodi-admin-item-details">
-                        <div>Quartier : <strong>{r.neighborhood}</strong></div>
-                        <div>Contact : <strong>{r.phone}</strong></div>
-                        <div>RC / ICE : <strong>{r.rcNumber} / {r.iceNumber}</strong></div>
-                        <div>Succursales : <strong>{(r.branches || []).length} point(s) à Agadir</strong></div>
+                        <div>
+                          Quartier : <strong>{r.neighborhood}</strong>
+                        </div>
+                        <div>
+                          Contact : <strong>{r.phone}</strong>
+                        </div>
+                        {(r.rcNumber || r.iceNumber) && (
+                          <div>
+                            RC / ICE :{" "}
+                            <strong>
+                              {r.rcNumber || "-"} / {r.iceNumber || "-"}
+                            </strong>
+                          </div>
+                        )}
+                        <div>
+                          Succursales :{" "}
+                          <strong>{(r.branches || []).length} point(s) à Agadir</strong>
+                        </div>
                       </div>
 
                       <div style={{ display: "flex", gap: 8, marginTop: 4 }}>
@@ -2410,22 +3099,36 @@ export const AdminDashboardPage: React.FC = () => {
               <div className="foodi-pricing-formula-card">
                 <div className="foodi-admin-card-header">
                   <h3 className="foodi-admin-card-title">
-                    <i className="fa-solid fa-calculator" /> Paramétrage Tarification Kilométrique & Petites Commandes
+                    <i className="fa-solid fa-calculator" /> Paramétrage Tarification
+                    Kilométrique & Petites Commandes
                   </h3>
                 </div>
 
-                <form onSubmit={handleSavePricing} style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+                <form
+                  onSubmit={handleSavePricing}
+                  style={{ display: "flex", flexDirection: "column", gap: 14 }}
+                >
                   <div className="foodi-pricing-formula-item">
                     <div>
-                      <div className="foodi-pricing-formula-title">Prix au kilomètre entre restaurant et client (DH / km)</div>
-                      <div className="foodi-pricing-formula-desc">Exemple : 2 km = 8 DH, 3 km = 12 DH. Ce montant est versé intégralement au livreur.</div>
+                      <div className="foodi-pricing-formula-title">
+                        Prix au kilomètre entre restaurant et client (DH / km)
+                      </div>
+                      <div className="foodi-pricing-formula-desc">
+                        Exemple : 2 km = 8 DH, 3 km = 12 DH. Ce montant est versé
+                        intégralement au livreur.
+                      </div>
                     </div>
                     <div className="foodi-pricing-input-group">
                       <input
                         type="number"
                         className="foodi-pricing-input"
                         value={pricingSettings.pricePerKm}
-                        onChange={(e) => setPricingSettings((prev) => ({ ...prev, pricePerKm: Number(e.target.value) }))}
+                        onChange={(e) =>
+                          setPricingSettings((prev) => ({
+                            ...prev,
+                            pricePerKm: Number(e.target.value)
+                          }))
+                        }
                       />
                       <span>DH/km</span>
                     </div>
@@ -2433,15 +3136,25 @@ export const AdminDashboardPage: React.FC = () => {
 
                   <div className="foodi-pricing-formula-item">
                     <div>
-                      <div className="foodi-pricing-formula-title">Frais de livraison minimum garanti pour le coursier (DH)</div>
-                      <div className="foodi-pricing-formula-desc">Garantie plancher pour le livreur même si la course fait moins de 2 km.</div>
+                      <div className="foodi-pricing-formula-title">
+                        Frais de livraison minimum garanti pour le coursier (DH)
+                      </div>
+                      <div className="foodi-pricing-formula-desc">
+                        Garantie plancher pour le livreur même si la course fait moins de 2
+                        km.
+                      </div>
                     </div>
                     <div className="foodi-pricing-input-group">
                       <input
                         type="number"
                         className="foodi-pricing-input"
                         value={pricingSettings.minDeliveryFee}
-                        onChange={(e) => setPricingSettings((prev) => ({ ...prev, minDeliveryFee: Number(e.target.value) }))}
+                        onChange={(e) =>
+                          setPricingSettings((prev) => ({
+                            ...prev,
+                            minDeliveryFee: Number(e.target.value)
+                          }))
+                        }
                       />
                       <span>DH</span>
                     </div>
@@ -2449,15 +3162,25 @@ export const AdminDashboardPage: React.FC = () => {
 
                   <div className="foodi-pricing-formula-item">
                     <div>
-                      <div className="foodi-pricing-formula-title">Seuil petite commande (Commandes de moins de 50 DH)</div>
-                      <div className="foodi-pricing-formula-desc">Si le sous-total de la commande est inférieur à ce montant, le supplément s'applique.</div>
+                      <div className="foodi-pricing-formula-title">
+                        Seuil petite commande (Commandes de moins de 50 DH)
+                      </div>
+                      <div className="foodi-pricing-formula-desc">
+                        Si le sous-total de la commande est inférieur à ce montant, le
+                        supplément s'applique.
+                      </div>
                     </div>
                     <div className="foodi-pricing-input-group">
                       <input
                         type="number"
                         className="foodi-pricing-input"
                         value={pricingSettings.smallOrderThreshold}
-                        onChange={(e) => setPricingSettings((prev) => ({ ...prev, smallOrderThreshold: Number(e.target.value) }))}
+                        onChange={(e) =>
+                          setPricingSettings((prev) => ({
+                            ...prev,
+                            smallOrderThreshold: Number(e.target.value)
+                          }))
+                        }
                       />
                       <span>DH</span>
                     </div>
@@ -2465,15 +3188,24 @@ export const AdminDashboardPage: React.FC = () => {
 
                   <div className="foodi-pricing-formula-item">
                     <div>
-                      <div className="foodi-pricing-formula-title">Montant supplément petite commande (Frais de 5 DH)</div>
-                      <div className="foodi-pricing-formula-desc">Frais additionnels facturés au client et reversés au livreur.</div>
+                      <div className="foodi-pricing-formula-title">
+                        Montant supplément petite commande (Frais de 5 DH)
+                      </div>
+                      <div className="foodi-pricing-formula-desc">
+                        Frais additionnels facturés au client et reversés au livreur.
+                      </div>
                     </div>
                     <div className="foodi-pricing-input-group">
                       <input
                         type="number"
                         className="foodi-pricing-input"
                         value={pricingSettings.smallOrderFee}
-                        onChange={(e) => setPricingSettings((prev) => ({ ...prev, smallOrderFee: Number(e.target.value) }))}
+                        onChange={(e) =>
+                          setPricingSettings((prev) => ({
+                            ...prev,
+                            smallOrderFee: Number(e.target.value)
+                          }))
+                        }
                       />
                       <span>DH</span>
                     </div>
@@ -2481,15 +3213,25 @@ export const AdminDashboardPage: React.FC = () => {
 
                   <div className="foodi-pricing-formula-item">
                     <div>
-                      <div className="foodi-pricing-formula-title">Taux de commission standard Foodi sur les plats (%)</div>
-                      <div className="foodi-pricing-formula-desc">Pourcentage prélevé sur le chiffre d'affaires hors livraison des restaurants.</div>
+                      <div className="foodi-pricing-formula-title">
+                        Taux de commission standard Foodi sur les plats (%)
+                      </div>
+                      <div className="foodi-pricing-formula-desc">
+                        Pourcentage prélevé sur le chiffre d'affaires hors livraison des
+                        restaurants.
+                      </div>
                     </div>
                     <div className="foodi-pricing-input-group">
                       <input
                         type="number"
                         className="foodi-pricing-input"
                         value={pricingSettings.defaultCommissionRate}
-                        onChange={(e) => setPricingSettings((prev) => ({ ...prev, defaultCommissionRate: Number(e.target.value) }))}
+                        onChange={(e) =>
+                          setPricingSettings((prev) => ({
+                            ...prev,
+                            defaultCommissionRate: Number(e.target.value)
+                          }))
+                        }
                       />
                       <span>%</span>
                     </div>
@@ -2507,59 +3249,85 @@ export const AdminDashboardPage: React.FC = () => {
             <div className="foodi-admin-card">
               <div className="foodi-admin-card-header">
                 <h3 className="foodi-admin-card-title">
-                  <i className="fa-solid fa-bag-shopping" /> Supervision des Commandes en Direct ({ordersList.length})
+                  <i className="fa-solid fa-bag-shopping" /> Supervision des Commandes en
+                  Direct ({ordersList.length})
                 </h3>
               </div>
 
-              <div className="foodi-admin-table-container">
-                <table className="foodi-admin-table">
-                  <thead>
-                    <tr>
-                      <th>ID Commande</th>
-                      <th>Restaurant</th>
-                      <th>Client</th>
-                      <th>Livreur Assigné</th>
-                      <th>Panier</th>
-                      <th>Frais Livraison</th>
-                      <th>Total</th>
-                      <th>Statut</th>
-                      <th>Action</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {ordersList.map((o) => (
-                      <tr key={o.id}>
-                        <td>
-                          <span style={{ fontFamily: "monospace", fontWeight: 800 }}>{o.id}</span>
-                        </td>
-                        <td>{o.restaurantName}</td>
-                        <td>{o.customerName || "Client Foodi"}</td>
-                        <td>
-                          <i className="fa-solid fa-motorcycle" style={{ color: "var(--foodi-orange)", marginRight: 6 }} />
-                          {o.courierName || "En attente assignation"}
-                        </td>
-                        <td>{o.subtotal || o.total - (o.deliveryFee || 12)} DH</td>
-                        <td>{o.deliveryFee || 12} DH</td>
-                        <td><strong>{o.total} DH</strong></td>
-                        <td>
-                          <span className={`foodi-badge-status ${o.status === "delivered" ? "active" : "cooking"}`}>
-                            {o.statusLabel || o.status}
-                          </span>
-                        </td>
-                        <td>
-                          <button
-                            type="button"
-                            className="foodi-btn-admin-action outline"
-                            onClick={() => setViewingOrderId(o.id)}
-                          >
-                            Détails
-                          </button>
-                        </td>
+              {ordersList.length === 0 ? (
+                <div
+                  style={{
+                    textAlign: "center",
+                    padding: "40px 20px",
+                    color: "var(--foodi-muted)"
+                  }}
+                >
+                  Aucune commande enregistrée pour le moment.
+                </div>
+              ) : (
+                <div className="foodi-admin-table-container">
+                  <table className="foodi-admin-table">
+                    <thead>
+                      <tr>
+                        <th>ID Commande</th>
+                        <th>Restaurant</th>
+                        <th>Client</th>
+                        <th>Livreur Assigné</th>
+                        <th>Panier</th>
+                        <th>Frais Livraison</th>
+                        <th>Total</th>
+                        <th>Statut</th>
+                        <th>Action</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                    </thead>
+                    <tbody>
+                      {ordersList.map((o) => (
+                        <tr key={o.id}>
+                          <td>
+                            <span style={{ fontFamily: "monospace", fontWeight: 800 }}>
+                              {o.id}
+                            </span>
+                          </td>
+                          <td>{o.restaurantName}</td>
+                          <td>{o.customerName || "Client Foodi"}</td>
+                          <td>
+                            <i
+                              className="fa-solid fa-motorcycle"
+                              style={{ color: "var(--foodi-orange)", marginRight: 6 }}
+                            />
+                            {o.courierName || "En attente assignation"}
+                          </td>
+                          <td>
+                            {o.subtotal || o.total - (o.deliveryFee || 0)} DH
+                          </td>
+                          <td>{o.deliveryFee ?? 0} DH</td>
+                          <td>
+                            <strong>{o.total} DH</strong>
+                          </td>
+                          <td>
+                            <span
+                              className={`foodi-badge-status ${
+                                o.status === "delivered" ? "active" : "cooking"
+                              }`}
+                            >
+                              {o.statusLabel || o.status}
+                            </span>
+                          </td>
+                          <td>
+                            <button
+                              type="button"
+                              className="foodi-btn-admin-action outline"
+                              onClick={() => setViewingOrderId(o.id)}
+                            >
+                              Détails
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           ) : (
             <div className="foodi-admin-card" style={{ maxWidth: 700 }}>
@@ -2569,13 +3337,23 @@ export const AdminDashboardPage: React.FC = () => {
                 </h3>
               </div>
 
-              <form onSubmit={handleSavePricing} style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+              <form
+                onSubmit={handleSavePricing}
+                style={{ display: "flex", flexDirection: "column", gap: 16 }}
+              >
                 <div className="foodi-admin-form-group">
-                  <label className="foodi-admin-form-label">Statut opérationnel Foodi Agadir :</label>
+                  <label className="foodi-admin-form-label">
+                    Statut opérationnel Foodi Agadir :
+                  </label>
                   <select
                     className="foodi-admin-form-select"
                     value={pricingSettings.serviceStatus}
-                    onChange={(e) => setPricingSettings((prev) => ({ ...prev, serviceStatus: e.target.value as any }))}
+                    onChange={(e) =>
+                      setPricingSettings((prev) => ({
+                        ...prev,
+                        serviceStatus: e.target.value as any
+                      }))
+                    }
                   >
                     <option value="active">En service (Ouvert)</option>
                     <option value="maintenance">Maintenance</option>
@@ -2584,22 +3362,36 @@ export const AdminDashboardPage: React.FC = () => {
                 </div>
 
                 <div className="foodi-admin-form-group">
-                  <label className="foodi-admin-form-label">Numéro d'assistance superviseur :</label>
+                  <label className="foodi-admin-form-label">
+                    Numéro d'assistance superviseur :
+                  </label>
                   <input
                     type="text"
                     className="foodi-admin-form-input"
                     value={pricingSettings.supportPhone}
-                    onChange={(e) => setPricingSettings((prev) => ({ ...prev, supportPhone: e.target.value }))}
+                    onChange={(e) =>
+                      setPricingSettings((prev) => ({
+                        ...prev,
+                        supportPhone: e.target.value
+                      }))
+                    }
                   />
                 </div>
 
                 <div className="foodi-admin-form-group">
-                  <label className="foodi-admin-form-label">Email supervision administrative :</label>
+                  <label className="foodi-admin-form-label">
+                    Email supervision administrative :
+                  </label>
                   <input
                     type="email"
                     className="foodi-admin-form-input"
                     value={pricingSettings.supportEmail}
-                    onChange={(e) => setPricingSettings((prev) => ({ ...prev, supportEmail: e.target.value }))}
+                    onChange={(e) =>
+                      setPricingSettings((prev) => ({
+                        ...prev,
+                        supportEmail: e.target.value
+                      }))
+                    }
                   />
                 </div>
 
@@ -2615,7 +3407,10 @@ export const AdminDashboardPage: React.FC = () => {
       </div>
 
       {showAddDriverModal && (
-        <div className="foodi-modal-backdrop" onClick={() => setShowAddDriverModal(false)}>
+        <div
+          className="foodi-modal-backdrop"
+          onClick={() => setShowAddDriverModal(false)}
+        >
           <div className="foodi-modal-card" onClick={(e) => e.stopPropagation()}>
             <div className="foodi-modal-header">
               <h3 className="foodi-modal-title">
@@ -2637,7 +3432,9 @@ export const AdminDashboardPage: React.FC = () => {
                     type="text"
                     className="foodi-modal-input"
                     value={newDriverForm.fullName}
-                    onChange={(e) => setNewDriverForm((prev) => ({ ...prev, fullName: e.target.value }))}
+                    onChange={(e) =>
+                      setNewDriverForm((prev) => ({ ...prev, fullName: e.target.value }))
+                    }
                   />
                 </div>
                 <div className="foodi-modal-form-group">
@@ -2646,7 +3443,9 @@ export const AdminDashboardPage: React.FC = () => {
                     type="text"
                     className="foodi-modal-input"
                     value={newDriverForm.phone}
-                    onChange={(e) => setNewDriverForm((prev) => ({ ...prev, phone: e.target.value }))}
+                    onChange={(e) =>
+                      setNewDriverForm((prev) => ({ ...prev, phone: e.target.value }))
+                    }
                   />
                 </div>
                 <div className="foodi-modal-form-group">
@@ -2655,7 +3454,9 @@ export const AdminDashboardPage: React.FC = () => {
                     type="text"
                     className="foodi-modal-input"
                     value={newDriverForm.cin}
-                    onChange={(e) => setNewDriverForm((prev) => ({ ...prev, cin: e.target.value }))}
+                    onChange={(e) =>
+                      setNewDriverForm((prev) => ({ ...prev, cin: e.target.value }))
+                    }
                   />
                 </div>
                 <div className="foodi-modal-form-group">
@@ -2664,7 +3465,9 @@ export const AdminDashboardPage: React.FC = () => {
                     type="email"
                     className="foodi-modal-input"
                     value={newDriverForm.email}
-                    onChange={(e) => setNewDriverForm((prev) => ({ ...prev, email: e.target.value }))}
+                    onChange={(e) =>
+                      setNewDriverForm((prev) => ({ ...prev, email: e.target.value }))
+                    }
                   />
                 </div>
                 <div className="foodi-modal-form-group">
@@ -2672,7 +3475,12 @@ export const AdminDashboardPage: React.FC = () => {
                   <select
                     className="foodi-modal-select"
                     value={newDriverForm.vehicleType}
-                    onChange={(e) => setNewDriverForm((prev) => ({ ...prev, vehicleType: e.target.value as any }))}
+                    onChange={(e) =>
+                      setNewDriverForm((prev) => ({
+                        ...prev,
+                        vehicleType: e.target.value as any
+                      }))
+                    }
                   >
                     <option value="motorcycle">Moto / Scooter</option>
                     <option value="bicycle">Vélo</option>
@@ -2685,7 +3493,12 @@ export const AdminDashboardPage: React.FC = () => {
                     type="text"
                     className="foodi-modal-input"
                     value={newDriverForm.vehicleBrand}
-                    onChange={(e) => setNewDriverForm((prev) => ({ ...prev, vehicleBrand: e.target.value }))}
+                    onChange={(e) =>
+                      setNewDriverForm((prev) => ({
+                        ...prev,
+                        vehicleBrand: e.target.value
+                      }))
+                    }
                   />
                 </div>
                 <div className="foodi-modal-form-group">
@@ -2694,7 +3507,12 @@ export const AdminDashboardPage: React.FC = () => {
                     type="text"
                     className="foodi-modal-input"
                     value={newDriverForm.vehicleModel}
-                    onChange={(e) => setNewDriverForm((prev) => ({ ...prev, vehicleModel: e.target.value }))}
+                    onChange={(e) =>
+                      setNewDriverForm((prev) => ({
+                        ...prev,
+                        vehicleModel: e.target.value
+                      }))
+                    }
                   />
                 </div>
                 <div className="foodi-modal-form-group">
@@ -2703,7 +3521,12 @@ export const AdminDashboardPage: React.FC = () => {
                     type="text"
                     className="foodi-modal-input"
                     value={newDriverForm.vehiclePlate}
-                    onChange={(e) => setNewDriverForm((prev) => ({ ...prev, vehiclePlate: e.target.value }))}
+                    onChange={(e) =>
+                      setNewDriverForm((prev) => ({
+                        ...prev,
+                        vehiclePlate: e.target.value
+                      }))
+                    }
                   />
                 </div>
                 <div className="foodi-modal-form-group">
@@ -2712,7 +3535,12 @@ export const AdminDashboardPage: React.FC = () => {
                     type="text"
                     className="foodi-modal-input"
                     value={newDriverForm.licenseNumber}
-                    onChange={(e) => setNewDriverForm((prev) => ({ ...prev, licenseNumber: e.target.value }))}
+                    onChange={(e) =>
+                      setNewDriverForm((prev) => ({
+                        ...prev,
+                        licenseNumber: e.target.value
+                      }))
+                    }
                   />
                 </div>
               </div>
@@ -2738,7 +3566,10 @@ export const AdminDashboardPage: React.FC = () => {
       )}
 
       {showAddRestauModal && (
-        <div className="foodi-modal-backdrop" onClick={() => setShowAddRestauModal(false)}>
+        <div
+          className="foodi-modal-backdrop"
+          onClick={() => setShowAddRestauModal(false)}
+        >
           <div className="foodi-modal-card" onClick={(e) => e.stopPropagation()}>
             <div className="foodi-modal-header">
               <h3 className="foodi-modal-title">
@@ -2760,7 +3591,9 @@ export const AdminDashboardPage: React.FC = () => {
                     type="text"
                     className="foodi-modal-input"
                     value={newRestauForm.name}
-                    onChange={(e) => setNewRestauForm((prev) => ({ ...prev, name: e.target.value }))}
+                    onChange={(e) =>
+                      setNewRestauForm((prev) => ({ ...prev, name: e.target.value }))
+                    }
                   />
                 </div>
                 <div className="foodi-modal-form-group">
@@ -2769,7 +3602,12 @@ export const AdminDashboardPage: React.FC = () => {
                     type="text"
                     className="foodi-modal-input"
                     value={newRestauForm.managerName}
-                    onChange={(e) => setNewRestauForm((prev) => ({ ...prev, managerName: e.target.value }))}
+                    onChange={(e) =>
+                      setNewRestauForm((prev) => ({
+                        ...prev,
+                        managerName: e.target.value
+                      }))
+                    }
                   />
                 </div>
                 <div className="foodi-modal-form-group">
@@ -2778,7 +3616,9 @@ export const AdminDashboardPage: React.FC = () => {
                     type="text"
                     className="foodi-modal-input"
                     value={newRestauForm.phone}
-                    onChange={(e) => setNewRestauForm((prev) => ({ ...prev, phone: e.target.value }))}
+                    onChange={(e) =>
+                      setNewRestauForm((prev) => ({ ...prev, phone: e.target.value }))
+                    }
                   />
                 </div>
                 <div className="foodi-modal-form-group">
@@ -2787,7 +3627,9 @@ export const AdminDashboardPage: React.FC = () => {
                     type="email"
                     className="foodi-modal-input"
                     value={newRestauForm.email}
-                    onChange={(e) => setNewRestauForm((prev) => ({ ...prev, email: e.target.value }))}
+                    onChange={(e) =>
+                      setNewRestauForm((prev) => ({ ...prev, email: e.target.value }))
+                    }
                   />
                 </div>
                 <div className="foodi-modal-form-group">
@@ -2796,7 +3638,9 @@ export const AdminDashboardPage: React.FC = () => {
                     type="text"
                     className="foodi-modal-input"
                     value={newRestauForm.cuisine}
-                    onChange={(e) => setNewRestauForm((prev) => ({ ...prev, cuisine: e.target.value }))}
+                    onChange={(e) =>
+                      setNewRestauForm((prev) => ({ ...prev, cuisine: e.target.value }))
+                    }
                   />
                 </div>
                 <div className="foodi-modal-form-group">
@@ -2805,7 +3649,12 @@ export const AdminDashboardPage: React.FC = () => {
                     type="text"
                     className="foodi-modal-input"
                     value={newRestauForm.neighborhood}
-                    onChange={(e) => setNewRestauForm((prev) => ({ ...prev, neighborhood: e.target.value }))}
+                    onChange={(e) =>
+                      setNewRestauForm((prev) => ({
+                        ...prev,
+                        neighborhood: e.target.value
+                      }))
+                    }
                   />
                 </div>
                 <div className="foodi-modal-form-group">
@@ -2814,7 +3663,9 @@ export const AdminDashboardPage: React.FC = () => {
                     type="text"
                     className="foodi-modal-input"
                     value={newRestauForm.address}
-                    onChange={(e) => setNewRestauForm((prev) => ({ ...prev, address: e.target.value }))}
+                    onChange={(e) =>
+                      setNewRestauForm((prev) => ({ ...prev, address: e.target.value }))
+                    }
                   />
                 </div>
                 <div className="foodi-modal-form-group">
@@ -2823,7 +3674,12 @@ export const AdminDashboardPage: React.FC = () => {
                     type="number"
                     className="foodi-modal-input"
                     value={newRestauForm.commissionRate}
-                    onChange={(e) => setNewRestauForm((prev) => ({ ...prev, commissionRate: Number(e.target.value) }))}
+                    onChange={(e) =>
+                      setNewRestauForm((prev) => ({
+                        ...prev,
+                        commissionRate: Number(e.target.value)
+                      }))
+                    }
                   />
                 </div>
                 <div className="foodi-modal-form-group">
@@ -2831,19 +3687,31 @@ export const AdminDashboardPage: React.FC = () => {
                   <select
                     className="foodi-modal-select"
                     value={newRestauForm.deliveryPricingMode}
-                    onChange={(e) => setNewRestauForm((prev) => ({ ...prev, deliveryPricingMode: e.target.value as any }))}
+                    onChange={(e) =>
+                      setNewRestauForm((prev) => ({
+                        ...prev,
+                        deliveryPricingMode: e.target.value as any
+                      }))
+                    }
                   >
                     <option value="km">Tarif au Km (4 DH/km)</option>
                     <option value="fixed">Frais Fixe Partenaire</option>
                   </select>
                 </div>
                 <div className="foodi-modal-form-group">
-                  <label className="foodi-modal-label">Frais Fixe si applicable (DH)</label>
+                  <label className="foodi-modal-label">
+                    Frais Fixe si applicable (DH)
+                  </label>
                   <input
                     type="number"
                     className="foodi-modal-input"
                     value={newRestauForm.customDeliveryFee}
-                    onChange={(e) => setNewRestauForm((prev) => ({ ...prev, customDeliveryFee: Number(e.target.value) }))}
+                    onChange={(e) =>
+                      setNewRestauForm((prev) => ({
+                        ...prev,
+                        customDeliveryFee: Number(e.target.value)
+                      }))
+                    }
                   />
                 </div>
               </div>

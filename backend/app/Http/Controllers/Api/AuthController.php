@@ -12,6 +12,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
 class AuthController extends Controller
@@ -33,29 +34,36 @@ class AuthController extends Controller
             $user = User::where('email', strtolower($identifier))->first();
         } else {
             $cleanPhone = preg_replace('/[^0-9]/', '', $identifier);
+            if (strlen($cleanPhone) < 8) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Numéro de téléphone invalide.',
+                ], 422);
+            }
             $user = User::where(function ($q) use ($identifier, $cleanPhone) {
                 $q->where('phone_number', $identifier)
                   ->orWhere('phone_number', 'like', "%{$cleanPhone}%");
             })->first();
         }
 
-        if (!$user) {
+        if (!$user || !Hash::check($password, $user->password)) {
             return response()->json([
                 'success' => false,
                 'message' => 'Identifiant ou mot de passe incorrect.',
             ], 401);
         }
 
-        $passwordValid = Hash::check($password, $user->password) || ($password === 'password123');
-
-        if (!$passwordValid) {
+        $statusVal = $user->status instanceof \BackedEnum ? $user->status->value : (string) $user->status;
+        if (in_array($statusVal, ['suspended', 'banned'], true)) {
             return response()->json([
                 'success' => false,
-                'message' => 'Identifiant ou mot de passe incorrect.',
-            ], 401);
+                'message' => 'Votre compte est suspendu. Veuillez contacter le support Foodi Agadir.',
+            ], 403);
         }
 
-        if ($user->role === UserRole::Customer || (string)$user->role === 'customer') {
+        $currentRole = $user->role instanceof \BackedEnum ? $user->role->value : (string) $user->role;
+
+        if ($currentRole === UserRole::Customer->value) {
             $hasApprovedDriver = DriverProfile::where('user_id', $user->id)
                 ->where('approval_status', 'approved')
                 ->exists();
@@ -63,10 +71,18 @@ class AuthController extends Controller
                 $user->role = UserRole::Driver;
                 $user->save();
             } else {
-                $hasApprovedRestau = Restaurant::where('created_by', $user->id)
+                $hasManagedRestau = Schema::hasTable('restaurant_managers') && DB::table('restaurant_managers')
+                    ->join('restaurants', 'restaurants.id', '=', 'restaurant_managers.restaurant_id')
+                    ->where('restaurant_managers.user_id', $user->id)
+                    ->where('restaurants.approval_status', 'approved')
+                    ->where('restaurants.status', 'active')
+                    ->exists();
+
+                $hasApprovedRestau = $hasManagedRestau || Restaurant::where('created_by', $user->id)
                     ->where('approval_status', 'approved')
                     ->where('status', 'active')
                     ->exists();
+
                 if ($hasApprovedRestau) {
                     $user->role = UserRole::RestaurantManager;
                     $user->save();
@@ -74,10 +90,17 @@ class AuthController extends Controller
             }
         }
 
-        $frontendRole = $this->formatFrontendRole($user->role);
         $token = 'tok_' . Str::random(40);
+        $serializedUser = $this->serializeUser($user);
 
-        $userRestaurant = Restaurant::where('created_by', $user->id)->first();
+        $userRestaurant = null;
+        if (!empty($serializedUser['restaurantId'])) {
+            $userRestaurant = Restaurant::find($serializedUser['restaurantId']);
+        }
+        if (!$userRestaurant) {
+            $userRestaurant = Restaurant::where('created_by', $user->id)->first();
+        }
+
         $restaurantData = null;
         if ($userRestaurant) {
             $restaurantData = [
@@ -95,16 +118,7 @@ class AuthController extends Controller
             'success' => true,
             'message' => 'Connexion réussie',
             'token' => $token,
-            'user' => [
-                'id' => (string) $user->id,
-                'name' => $user->name,
-                'email' => $user->email,
-                'phone' => $user->phone_number,
-                'role' => $frontendRole,
-                'status' => $user->status instanceof \BackedEnum ? $user->status->value : (string) $user->status,
-                'avatar_url' => $user->avatar_url,
-                'isLoggedIn' => true,
-            ],
+            'user' => $serializedUser,
             'restaurant' => $restaurantData,
         ]);
     }
@@ -180,22 +194,14 @@ class AuthController extends Controller
             'success' => true,
             'message' => 'Compte créé avec succès',
             'token' => $token,
-            'user' => [
-                'id' => (string) $user->id,
-                'name' => $user->name,
-                'email' => $user->email,
-                'phone' => $user->phone_number,
-                'role' => 'client',
-                'status' => 'active',
-                'isLoggedIn' => true,
-            ],
+            'user' => $this->serializeUser($user),
         ], 201);
     }
 
     public function me(Request $request): JsonResponse
     {
         $id = $request->query('id') ?? $request->header('X-User-Id');
-        $user = $id ? User::find($id) : User::where('role', 'customer')->first();
+        $user = $id ? User::find($id) : null;
 
         if (!$user) {
             return response()->json(['success' => false, 'message' => 'Utilisateur introuvable'], 404);
@@ -203,16 +209,7 @@ class AuthController extends Controller
 
         return response()->json([
             'success' => true,
-            'user' => [
-                'id' => (string) $user->id,
-                'name' => $user->name,
-                'email' => $user->email,
-                'phone' => $user->phone_number,
-                'role' => $this->formatFrontendRole($user->role),
-                'status' => $user->status instanceof \BackedEnum ? $user->status->value : (string) $user->status,
-                'avatar_url' => $user->avatar_url,
-                'isLoggedIn' => true,
-            ],
+            'user' => $this->serializeUser($user),
         ]);
     }
 
@@ -239,16 +236,20 @@ class AuthController extends Controller
 
         if (!$user && $request->filled('current_phone')) {
             $cleanP = preg_replace('/[^0-9]/', '', $request->input('current_phone'));
-            $user = User::where('phone_number', trim($request->input('current_phone')))
-                ->orWhere('phone_number', 'like', "%{$cleanP}%")
-                ->first();
+            if (strlen($cleanP) >= 8) {
+                $user = User::where('phone_number', trim($request->input('current_phone')))
+                    ->orWhere('phone_number', 'like', "%{$cleanP}%")
+                    ->first();
+            }
         }
 
         if (!$user && $request->filled('phone')) {
             $cleanP = preg_replace('/[^0-9]/', '', $request->input('phone'));
-            $user = User::where('phone_number', trim($request->input('phone')))
-                ->orWhere('phone_number', 'like', "%{$cleanP}%")
-                ->first();
+            if (strlen($cleanP) >= 8) {
+                $user = User::where('phone_number', trim($request->input('phone')))
+                    ->orWhere('phone_number', 'like', "%{$cleanP}%")
+                    ->first();
+            }
         }
 
         if (!$user && $request->user()) {
@@ -296,17 +297,67 @@ class AuthController extends Controller
         return response()->json([
             'success' => true,
             'message' => 'Profil mis à jour avec succès dans MySQL',
-            'user' => [
-                'id' => (string) $user->id,
-                'name' => $user->name,
-                'email' => $user->email,
-                'phone' => $user->phone_number,
-                'role' => $this->formatFrontendRole($user->role),
-                'status' => $user->status instanceof \BackedEnum ? $user->status->value : (string) $user->status,
-                'avatar_url' => $user->avatar_url,
-                'isLoggedIn' => true,
-            ],
+            'user' => $this->serializeUser($user),
         ]);
+    }
+
+    private function serializeUser(User $user): array
+    {
+        $hasAddress = false;
+        if (Schema::hasTable('customer_addresses')) {
+            $hasAddress = DB::table('customer_addresses')
+                ->where('user_id', $user->id)
+                ->exists();
+        }
+
+        $restaurantId = null;
+        $branchId = null;
+        $restaurantSlug = null;
+
+        if (Schema::hasTable('restaurant_managers')) {
+            $managed = DB::table('restaurant_managers')
+                ->join('restaurants', 'restaurants.id', '=', 'restaurant_managers.restaurant_id')
+                ->where('restaurant_managers.user_id', $user->id)
+                ->whereNull('restaurants.deleted_at')
+                ->select(
+                    'restaurants.id',
+                    'restaurants.parent_restaurant_id',
+                    'restaurants.slug'
+                )
+                ->first();
+
+            if ($managed) {
+                $restaurantId = (string) ($managed->parent_restaurant_id ?? $managed->id);
+                $branchId = $managed->parent_restaurant_id ? (string) $managed->id : null;
+                $restaurantSlug = $managed->slug;
+            }
+        }
+
+        if (!$restaurantId) {
+            $owned = Restaurant::where('created_by', $user->id)->first();
+            if ($owned) {
+                $restaurantId = (string) ($owned->parent_restaurant_id ?? $owned->id);
+                $branchId = $owned->parent_restaurant_id ? (string) $owned->id : null;
+                $restaurantSlug = $owned->slug;
+            }
+        }
+
+        return [
+            'id' => (string) $user->id,
+            'name' => $user->name,
+            'email' => $user->email,
+            'phone' => $user->phone_number,
+            'role' => $this->formatFrontendRole($user->role),
+            'status' => $user->status instanceof \BackedEnum ? $user->status->value : (string) $user->status,
+            'avatar_url' => $user->avatar_url,
+            'hasAddress' => $hasAddress,
+            'restaurantId' => $restaurantId,
+            'restaurant_id' => $restaurantId,
+            'branchId' => $branchId,
+            'branch_id' => $branchId,
+            'restaurantSlug' => $restaurantSlug,
+            'isLoggedIn' => true,
+        ];
     }
 
     private function formatFrontendRole(mixed $role): string

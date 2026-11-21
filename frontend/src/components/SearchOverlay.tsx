@@ -127,14 +127,18 @@ export const SearchOverlay: React.FC<SearchOverlayProps> = ({ isOpen, onClose })
 
   const normalizedQuery = query.trim().toLowerCase();
 
+  const safeRestaurants = Array.isArray(restaurants) ? restaurants : [];
+
   const results = normalizedQuery
-    ? restaurants.filter((r) => {
-        const matchesName = r.name.toLowerCase().includes(normalizedQuery);
-        const matchesCuisine = r.cuisine.toLowerCase().includes(normalizedQuery);
-        const matchesNeighborhood = r.neighborhood.toLowerCase().includes(normalizedQuery);
-        const matchesDishes = r.categories.some((cat) =>
-          cat.dishes.some((d) => d.name.toLowerCase().includes(normalizedQuery))
-        );
+    ? safeRestaurants.filter((r) => {
+        const matchesName = r.name?.toLowerCase().includes(normalizedQuery) ?? false;
+        const matchesCuisine = r.cuisine?.toLowerCase().includes(normalizedQuery) ?? false;
+        const matchesNeighborhood = r.neighborhood?.toLowerCase().includes(normalizedQuery) ?? false;
+        const matchesDishes =
+          r.categories?.some((cat) =>
+            cat.dishes?.some((d) => d.name?.toLowerCase().includes(normalizedQuery))
+          ) ?? false;
+  
         return matchesName || matchesCuisine || matchesNeighborhood || matchesDishes;
       })
     : [];

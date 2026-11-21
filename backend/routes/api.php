@@ -8,6 +8,7 @@ use App\Http\Controllers\Api\RestaurantController;
 use App\Http\Controllers\Api\CustomerAddressController;
 use App\Http\Controllers\Api\OrderController;
 use App\Http\Controllers\Api\PartnerApplicationController;
+use App\Http\Controllers\Api\DriverDispatchController;
 use App\Models\PlatformSetting;
 use App\Models\Restaurant;
 use App\Models\Order;
@@ -37,6 +38,8 @@ Route::get('/meals/budget', [RestaurantController::class, 'budgetMeals']);
 Route::get('/restaurants', [RestaurantController::class, 'index']);
 Route::get('/restaurants/{idOrSlug}', [RestaurantController::class, 'show']);
 Route::post('/restaurants/update', [RestaurantController::class, 'update']);
+Route::match(['post', 'put', 'patch'], '/restaurants/{id}', [RestaurantController::class, 'update']);
+
 
 Route::get('/customer/addresses', [CustomerAddressController::class, 'index']);
 Route::post('/customer/addresses', [CustomerAddressController::class, 'store']);
@@ -44,7 +47,13 @@ Route::post('/customer/addresses', [CustomerAddressController::class, 'store']);
 Route::get('/orders', [OrderController::class, 'index']);
 Route::post('/orders', [OrderController::class, 'store']);
 Route::post('/orders/update', [OrderController::class, 'updateStatus']);
+Route::post('/orders/discard', [OrderController::class, 'discard']);
 Route::get('/orders/track/{token}', [OrderController::class, 'track']);
+
+Route::post('/orders/pending-request', [OrderController::class, 'createPendingRequest']);
+Route::get('/orders/pending-request/{requestId}', [OrderController::class, 'checkPendingRequest']);
+Route::post('/orders/pending-request/{requestId}/respond', [OrderController::class, 'respondPendingRequest']);
+Route::post('/orders/pending-request/{requestId}/cancel', [OrderController::class, 'cancelPendingRequest']);
 
 Route::post('/auth/login', [AuthController::class, 'login']);
 Route::post('/auth/register', [AuthController::class, 'register']);
@@ -60,3 +69,12 @@ Route::post('/partners/restaurant-apply', [PartnerApplicationController::class, 
 Route::get('/partners/check-application', [PartnerApplicationController::class, 'checkApplicationStatus']);
 Route::get('/admin/pending-applications', [PartnerApplicationController::class, 'pendingApplications']);
 Route::post('/admin/approve-application', [PartnerApplicationController::class, 'updateApplicationStatus']);
+
+
+Route::post('/driver/location', [DriverDispatchController::class, 'updateLocation']);
+Route::get('/driver/offers', [DriverDispatchController::class, 'pollOffers']);
+Route::post('/driver/offers/{id}/accept', [DriverDispatchController::class, 'acceptOffer']);
+Route::post('/driver/offers/{id}/decline', [DriverDispatchController::class, 'declineOffer']);
+Route::post('/driver/orders/{id}/arrive', [DriverDispatchController::class, 'markArrived']);
+Route::post('/driver/orders/{id}/pickup', [DriverDispatchController::class, 'confirmPickupWithCode']);
+Route::post('/driver/orders/{id}/deliver', [DriverDispatchController::class, 'markDelivered']);

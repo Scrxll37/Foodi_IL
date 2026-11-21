@@ -1,89 +1,109 @@
-import React, { useState, useEffect, useMemo } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import React, { useState, useEffect, useMemo, useCallback } from "react";
+import { Link } from "react-router-dom";
 import {
-  Package,
   Bike,
-  Clock,
   MapPin,
-  ChevronRight,
-  ExternalLink,
   CheckCircle2,
   X,
-  CreditCard,
-  History,
   Copy,
   Check,
   ArrowRight,
   ShoppingBag,
-  Sparkles,
-  AlertCircle
+  UtensilsCrossed
 } from "lucide-react";
 import { HomeHeader } from "../components/HomeHeader";
 import { MobileBottomNav } from "../components/MobileBottomNav";
 import { Loader } from "../components/Loader";
 import { OrderRecord, Restaurant } from "../types";
-import { fetchOrders as loadOrdersFromApi, fetchRestaurants, getStoredRestaurants } from "../services/api";
+import { fetchOrders as loadOrdersFromApi, fetchRestaurants } from "../services/api";
 import { useApp } from "../context/AppContext";
 
+const COMPLETED_STATUSES = ["delivered", "completed"];
+const TERMINAL_CANCELLED_STATUSES = ["cancelled", "rejected"];
+
 export const OrdersPage: React.FC = () => {
-  const navigate = useNavigate();
   const { user } = useApp();
 
   const [orders, setOrders] = useState<OrderRecord[]>([]);
-  const [restaurants, setRestaurants] = useState<Restaurant[]>(() => {
-    try {
-      const cached = localStorage.getItem("foodi_cache_restaurants_all");
-      if (cached) {
-        const parsed = JSON.parse(cached);
-        if (parsed?.data?.length > 0) return parsed.data;
-      }
-    } catch {}
-    return getStoredRestaurants();
-  });
-  const [loading, setLoading] = useState(false);
+  const [restaurants, setRestaurants] = useState<Restaurant[]>([]);
+  const [initialLoading, setInitialLoading] = useState(true);
   const [filter, setFilter] = useState<"all" | "ongoing" | "delivered">("all");
   const [selectedOrder, setSelectedOrder] = useState<OrderRecord | null>(null);
   const [copiedId, setCopiedId] = useState(false);
 
-  const refreshOrders = async () => {
-    setLoading(true);
-    try {
-      localStorage.removeItem("foodi_orders");
-      const list = await loadOrdersFromApi(
-        user?.id ? String(user.id) : undefined,
-        user?.phone || undefined,
-        user?.email || undefined
-      );
-      setOrders(list || []);
-    } catch (err) {
-      console.warn("Could not refresh orders from API:", err);
-      setOrders([]);
-    } finally {
-      setLoading(false);
+  const refreshOrders = useCallback(
+    async (isInitial = false) => {
+      if (isInitial) setInitialLoading(true);
+      try {
+        const list = await loadOrdersFromApi(
+          user?.id ? String(user.id) : undefined,
+          user?.phone || undefined,
+          user?.email || undefined
+        );
+        setOrders(Array.isArray(list) ? list : []);
+      } catch (err) {
+        console.warn("Could not refresh orders from DB:", err);
+      } finally {
+        if (isInitial) setInitialLoading(false);
+      }
+    },
+    [user?.id, user?.phone, user?.email]
+  );
+
+  useEffect(() => {
+    refreshOrders(true);
+    fetchRestaurants().then((list) => {
+      if (Array.isArray(list)) setRestaurants(list);
+    });
+
+    const interval = setInterval(() => refreshOrders(false), 5000);
+    return () => clearInterval(interval);
+  }, [refreshOrders]);
+
+  const isOrderDelivered = (ord: any) =>
+    COMPLETED_STATUSES.includes(ord.status) || ord.delivery_status === "delivered";
+
+  const isOrderCancelled = (ord: any) => TERMINAL_CANCELLED_STATUSES.includes(ord.status);
+
+  const getOrderStatusBadgeText = (ord: any) => {
+    if (ord.statusLabel) return ord.statusLabel;
+
+    if (ord.delivery_status === "picked_up") return "En route vers vous";
+    if (ord.delivery_status === "arrived_at_store") return "Livreur au restaurant";
+    if (ord.delivery_status === "courier_assigned") return "Livreur attribué";
+    if (ord.delivery_status === "searching_courier") return "Recherche d'un livreur";
+
+    switch (ord.status) {
+      case "pending":
+        return "En attente de confirmation";
+      case "accepted":
+      case "confirmed":
+        return "Commande acceptée";
+      case "preparing":
+        return "En cours de préparation";
+      case "ready_for_pickup":
+        return "Prête pour récupération";
+      case "delivered":
+      case "completed":
+        return "Commande livrée";
+      case "rejected":
+        return "Refusée par le restaurant";
+      case "cancelled":
+        return "Commande annulée";
+      default:
+        return "En cours";
     }
   };
 
-  useEffect(() => {
-    refreshOrders();
-    fetchRestaurants().then((list) => {
-      if (list && list.length > 0) setRestaurants(list);
-    });
-    const interval = setInterval(refreshOrders, 4000);
-    return () => clearInterval(interval);
-  }, [user?.id, user?.phone]);
+  const ongoingOrders = useMemo(
+    () => orders.filter((o) => !isOrderDelivered(o) && !isOrderCancelled(o)),
+    [orders]
+  );
 
-  const ongoingOrders = useMemo(() => {
-    return orders.filter(
-      (o) =>
-        o.status !== "delivered" &&
-        o.status !== "cancelled" &&
-        o.status !== "rejected"
-    );
-  }, [orders]);
-
-  const deliveredOrders = useMemo(() => {
-    return orders.filter((o) => o.status === "delivered");
-  }, [orders]);
+  const deliveredOrders = useMemo(
+    () => orders.filter((o) => isOrderDelivered(o)),
+    [orders]
+  );
 
   const displayedOrders = useMemo(() => {
     if (filter === "ongoing") return ongoingOrders;
@@ -91,25 +111,23 @@ export const OrdersPage: React.FC = () => {
     return orders;
   }, [filter, orders, ongoingOrders, deliveredOrders]);
 
-  const getShopCover = (shopName: string, fallbackLogo?: string) => {
-    const found = restaurants.find(
+  const findRestaurantForOrder = (ord: any) => {
+    return restaurants.find(
       (r) =>
-        r.name.toLowerCase() === shopName.toLowerCase() ||
-        shopName.toLowerCase().includes(r.name.toLowerCase()) ||
-        r.name.toLowerCase().includes(shopName.toLowerCase())
+        (ord.restaurant_id && String(r.id) === String(ord.restaurant_id)) ||
+        (ord.restaurantId && String(r.id) === String(ord.restaurantId)) ||
+        (ord.restaurantName && r.name.toLowerCase() === ord.restaurantName.toLowerCase())
     );
-    if (found?.cover) return found.cover;
-    return fallbackLogo || "https://images.unsplash.com/photo-1555396273-367ea4eb4db5?auto=format&fit=crop&w=1200&q=80";
   };
 
-  const getShopSlug = (shopName: string) => {
-    const found = restaurants.find(
-      (r) =>
-        r.name.toLowerCase() === shopName.toLowerCase() ||
-        shopName.toLowerCase().includes(r.name.toLowerCase()) ||
-        r.name.toLowerCase().includes(shopName.toLowerCase())
-    );
-    return found?.slug || "mcdonalds";
+  const getShopCover = (ord: any) => {
+    const found = findRestaurantForOrder(ord);
+    return found?.cover || ord.restaurantCover || ord.restaurantLogo || null;
+  };
+
+  const getShopLogo = (ord: any) => {
+    const found = findRestaurantForOrder(ord);
+    return ord.restaurantLogo || found?.logo || null;
   };
 
   const handleCopyId = (idText: string) => {
@@ -118,7 +136,7 @@ export const OrdersPage: React.FC = () => {
     setTimeout(() => setCopiedId(false), 2000);
   };
 
-  if (loading) {
+  if (initialLoading) {
     return <Loader fullScreen message="Chargement de vos commandes..." />;
   }
 
@@ -195,7 +213,7 @@ export const OrdersPage: React.FC = () => {
               <p className="text-xs text-[#7A8194] max-w-sm mx-auto">
                 {filter === "ongoing" && deliveredOrders.length > 0
                   ? "Toutes vos commandes précédentes ont bien été livrées à destination."
-                  : "Envie d'un bon repas ? Parcourez nos meilleurs restaurants d'Agadir."}
+                  : "Parcourez nos restaurants partenaires pour passer votre première commande."}
               </p>
             </div>
             <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
@@ -218,99 +236,104 @@ export const OrdersPage: React.FC = () => {
           </div>
         ) : (
           <div className="space-y-6">
-            {displayedOrders.map((ord) => {
-              const isDelivered = ord.status === "delivered";
-              const isOngoing = !isDelivered && ord.status !== "cancelled" && ord.status !== "rejected";
-              const coverImg = getShopCover(ord.restaurantName, ord.restaurantLogo);
+            {displayedOrders.map((ord: any) => {
+              const delivered = isOrderDelivered(ord);
+              const cancelled = isOrderCancelled(ord);
+              const ongoing = !delivered && !cancelled;
+              const coverImg = getShopCover(ord);
+              const logoImg = getShopLogo(ord);
+              const orderRef = ord.order_number || ord.id;
+              const items = Array.isArray(ord.items) ? ord.items : [];
 
               return (
                 <div
-                  key={ord.id}
+                  key={ord.id || ord.token}
                   className={`bg-white rounded-3xl border shadow-sm overflow-hidden transition-all hover:shadow-md ${
-                    isDelivered ? "border-emerald-200/80" : "border-[#0B1020]/8"
+                    delivered ? "border-emerald-200/80" : "border-[#0B1020]/8"
                   }`}
                 >
                   <div className="h-32 sm:h-44 w-full relative overflow-hidden bg-[#0B1020]">
-                    <img
-                      src={coverImg}
-                      alt={ord.restaurantName}
-                      className="w-full h-full object-cover opacity-90 transition-transform duration-500 hover:scale-105"
-                      onError={(e) => {
-                        (e.target as HTMLImageElement).src =
-                          "https://images.unsplash.com/photo-1555396273-367ea4eb4db5?auto=format&fit=crop&w=1200&q=80";
-                      }}
-                    />
+                    {coverImg && (
+                      <img
+                        src={coverImg}
+                        alt={ord.restaurantName}
+                        className="w-full h-full object-cover opacity-90 transition-transform duration-500 hover:scale-105"
+                      />
+                    )}
                     <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/40 to-transparent" />
 
                     <div className="absolute top-3.5 left-3.5 sm:top-4 sm:left-4 z-10 flex items-center gap-2">
-                      {isDelivered ? (
+                      {delivered ? (
                         <span className="inline-flex items-center gap-1.5 text-[10px] sm:text-xs font-black uppercase text-white bg-[#12A150] px-3.5 py-1.5 rounded-full shadow-md">
                           <CheckCircle2 className="w-3.5 h-3.5" />
-                          Commande livrée
+                          {getOrderStatusBadgeText(ord)}
                         </span>
-                      ) : isOngoing ? (
+                      ) : ongoing ? (
                         <span className="inline-flex items-center gap-1.5 text-[10px] sm:text-xs font-black uppercase text-white bg-[#FF5A00] px-3 py-1 rounded-full shadow-md">
                           <span className="w-1.5 h-1.5 rounded-full bg-white animate-ping" />
-                          {ord.statusLabel || "En cours de livraison"}
+                          {getOrderStatusBadgeText(ord)}
                         </span>
                       ) : (
                         <span className="inline-flex items-center gap-1.5 text-[10px] sm:text-xs font-black uppercase text-white bg-red-600 px-3 py-1 rounded-full shadow-md">
-                          Commande annulée
+                          {getOrderStatusBadgeText(ord)}
                         </span>
                       )}
                     </div>
 
                     <div className="absolute top-3.5 right-3.5 sm:top-4 sm:right-4 z-10 text-right">
                       <span className="font-mono text-xs font-black text-white/90 bg-black/50 backdrop-blur-md px-2.5 py-1 rounded-xl border border-white/10 block">
-                        {ord.id}
+                        {orderRef}
                       </span>
-                      <span className="text-[10px] text-white/80 block mt-1">
-                        {isDelivered && ord.deliveredAt ? `Livrée le ${ord.deliveredAt}` : ord.date}
-                      </span>
+                      {(ord.deliveredAt || ord.date || ord.created_at) && (
+                        <span className="text-[10px] text-white/80 block mt-1">
+                          {delivered && ord.deliveredAt
+                            ? `Livrée le ${ord.deliveredAt}`
+                            : ord.date || ord.created_at}
+                        </span>
+                      )}
                     </div>
 
                     <div className="absolute bottom-3 left-3 sm:bottom-4 sm:left-4 right-4 z-10 flex items-end justify-between">
                       <div className="flex items-center gap-3">
-                        <div className="w-13 h-13 sm:w-16 sm:h-16 rounded-full overflow-hidden border-2 border-white shadow-xl bg-white shrink-0">
-                          <img
-                            src={ord.restaurantLogo}
-                            alt={ord.restaurantName}
-                            className="w-full h-full object-cover"
-                            onError={(e) => {
-                              (e.target as HTMLImageElement).src = "/images/restaurants/McDonalds.png";
-                            }}
-                          />
+                        <div className="w-13 h-13 sm:w-16 sm:h-16 rounded-full overflow-hidden border-2 border-white shadow-xl bg-white shrink-0 flex items-center justify-center">
+                          {logoImg ? (
+                            <img
+                              src={logoImg}
+                              alt={ord.restaurantName}
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <UtensilsCrossed className="w-6 h-6 text-[#FF5A00]" />
+                          )}
                         </div>
                         <div className="text-white">
                           <h3 className="text-lg sm:text-xl font-black drop-shadow-sm">
                             {ord.restaurantName}
                           </h3>
-                          <p className="text-xs text-white/80 flex items-center gap-1">
-                            <MapPin className="w-3 h-3 text-[#FF5A00]" />
-                            <span>{ord.neighborhood}</span>
-                          </p>
+                          {ord.neighborhood && (
+                            <p className="text-xs text-white/80 flex items-center gap-1">
+                              <MapPin className="w-3 h-3 text-[#FF5A00]" />
+                              <span>{ord.neighborhood}</span>
+                            </p>
+                          )}
                         </div>
                       </div>
 
-                      {isOngoing && (
+                      {ongoing && ord.arrivalTime && (
                         <div className="hidden sm:block text-right bg-white/15 backdrop-blur-md px-3.5 py-1.5 rounded-2xl border border-white/15">
                           <span className="text-[10px] text-white/80 uppercase font-bold block">
                             Arrivée estimée
                           </span>
-                          <span className="text-sm font-black text-white">
-                            ~{ord.arrivalTime || "20 min"}
-                          </span>
+                          <span className="text-sm font-black text-white">~{ord.arrivalTime}</span>
                         </div>
                       )}
 
-                      {isDelivered && (
+                      {delivered && (
                         <div className="hidden sm:block text-right bg-emerald-950/60 backdrop-blur-md px-3.5 py-1.5 rounded-2xl border border-emerald-400/30">
                           <span className="text-[10px] text-emerald-200 uppercase font-bold block">
                             Livraison réussie
                           </span>
-                          <span className="text-xs font-black text-white">
-                            À votre porte
-                          </span>
+                          <span className="text-xs font-black text-white">À votre porte</span>
                         </div>
                       )}
                     </div>
@@ -320,14 +343,14 @@ export const OrdersPage: React.FC = () => {
                     <div className="space-y-2">
                       <div className="flex items-center justify-between pb-1">
                         <span className="text-xs font-black uppercase tracking-wider text-[#7A8194]">
-                          Menu commandé ({ord.items.length} {ord.items.length > 1 ? "articles" : "article"})
+                          Menu commandé ({items.length} {items.length > 1 ? "articles" : "article"})
                         </span>
-                        {isOngoing && (
+                        {ongoing && ord.arrivalTime && (
                           <span className="sm:hidden text-xs font-bold text-[#FF5A00]">
-                            Arrivée : ~{ord.arrivalTime || "20 min"}
+                            Arrivée : ~{ord.arrivalTime}
                           </span>
                         )}
-                        {isDelivered && (
+                        {delivered && (
                           <span className="text-xs font-extrabold text-[#12A150] flex items-center gap-1">
                             <Check className="w-3.5 h-3.5" />
                             Livrée avec succès
@@ -336,20 +359,22 @@ export const OrdersPage: React.FC = () => {
                       </div>
 
                       <div className="hidden sm:grid sm:grid-cols-2 lg:grid-cols-3 gap-3 pt-1">
-                        {ord.items.map((item, idx) => (
+                        {items.map((item: any, idx: number) => (
                           <div
                             key={idx}
                             className="p-2.5 rounded-2xl bg-[#FAF8F5] border border-[#0B1020]/6 flex items-center gap-3"
                           >
-                            <img
-                              src={item.image || "https://images.unsplash.com/photo-1550547660-d9450f859349?auto=format&fit=crop&w=300&q=80"}
-                              alt={item.name}
-                              className="w-14 h-14 rounded-xl object-cover shrink-0 border border-[#0B1020]/6"
-                              onError={(e) => {
-                                (e.target as HTMLImageElement).src =
-                                  "https://images.unsplash.com/photo-1550547660-d9450f859349?auto=format&fit=crop&w=300&q=80";
-                              }}
-                            />
+                            {item.image ? (
+                              <img
+                                src={item.image}
+                                alt={item.name}
+                                className="w-14 h-14 rounded-xl object-cover shrink-0 border border-[#0B1020]/6"
+                              />
+                            ) : (
+                              <div className="w-14 h-14 rounded-xl bg-white border border-[#0B1020]/6 flex items-center justify-center shrink-0 text-[#FF5A00]">
+                                <UtensilsCrossed className="w-5 h-5" />
+                              </div>
+                            )}
                             <div className="min-w-0 flex-1">
                               <h4 className="font-extrabold text-xs text-[#0B1020] truncate">
                                 {item.name}
@@ -373,14 +398,12 @@ export const OrdersPage: React.FC = () => {
                       </div>
 
                       <div className="sm:hidden space-y-2 pt-1 divide-y divide-[#0B1020]/6">
-                        {ord.items.map((item, idx) => (
+                        {items.map((item: any, idx: number) => (
                           <div key={idx} className="pt-2 first:pt-0 flex justify-between items-center text-xs">
                             <span className="text-[#0B1020]">
                               <strong className="font-black text-[#FF5A00]">{item.quantity}x</strong> {item.name}
                               {item.options && (
-                                <span className="block text-[10px] text-[#7A8194]">
-                                  {item.options}
-                                </span>
+                                <span className="block text-[10px] text-[#7A8194]">{item.options}</span>
                               )}
                             </span>
                             <span className="font-black text-[#0B1020] shrink-0">
@@ -395,16 +418,22 @@ export const OrdersPage: React.FC = () => {
                       <div className="space-y-0.5 text-xs">
                         <div className="flex items-baseline gap-2">
                           <span className="text-xs text-[#7A8194] font-medium">Prix total :</span>
-                          <span className="text-xl font-black text-[#FF5A00]">
-                            {ord.total} DH
-                          </span>
+                          <span className="text-xl font-black text-[#FF5A00]">{ord.total} DH</span>
                           <span className="text-[11px] text-[#7A8194]">
-                            ({ord.paymentLabel || "Carte bancaire"})
+                            (
+                            {ord.paymentLabel ||
+                              (ord.paymentMethod === "cash" ? "Espèces" : "Carte bancaire")}
+                            )
                           </span>
                         </div>
-                        <p className="text-[11px] text-[#7A8194] truncate max-w-md">
-                          Livraison à : <strong className="text-[#0B1020]" title={ord.address}>{ord.address.length > 25 ? ord.address.slice(0, 25) + "..." : ord.address}</strong>
-                        </p>
+                        {ord.address && (
+                          <p className="text-[11px] text-[#7A8194] truncate max-w-md">
+                            Livraison à :{" "}
+                            <strong className="text-[#0B1020]" title={ord.address}>
+                              {ord.address.length > 35 ? ord.address.slice(0, 35) + "..." : ord.address}
+                            </strong>
+                          </p>
+                        )}
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2">
@@ -415,23 +444,13 @@ export const OrdersPage: React.FC = () => {
                           Détails & Reçu
                         </button>
 
-                        {isOngoing && ord.token && (
+                        {ongoing && ord.token && (
                           <Link
                             to={`/track/${ord.token}`}
                             className="foodi-btn-primary py-2.5 px-5 rounded-2xl text-xs font-black shadow-md shadow-[#FF5A00]/25 flex items-center justify-center gap-2 cursor-pointer transition-all hover:scale-[1.01]"
                           >
                             <Bike className="w-4 h-4" />
                             <span>Suivre en direct</span>
-                            <ArrowRight className="w-3.5 h-3.5" />
-                          </Link>
-                        )}
-
-                        {isDelivered && (
-                          <Link
-                            to={`/restaurants/${getShopSlug(ord.restaurantName)}`}
-                            className="foodi-btn-primary py-2.5 px-5 rounded-2xl text-xs font-black shadow-md shadow-[#FF5A00]/25 flex items-center justify-center gap-1.5 cursor-pointer"
-                          >
-                            <span>Commander à nouveau</span>
                             <ArrowRight className="w-3.5 h-3.5" />
                           </Link>
                         )}
@@ -449,15 +468,13 @@ export const OrdersPage: React.FC = () => {
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6 animate-in fade-in duration-200">
           <div className="max-w-lg w-full bg-white rounded-3xl overflow-hidden shadow-2xl border border-[#0B1020]/10 max-h-[92vh] flex flex-col animate-in zoom-in-95 duration-200">
             <div className="h-36 sm:h-44 w-full relative overflow-hidden bg-[#0B1020] shrink-0">
-              <img
-                src={getShopCover(selectedOrder.restaurantName, selectedOrder.restaurantLogo)}
-                alt={selectedOrder.restaurantName}
-                className="w-full h-full object-cover opacity-90"
-                onError={(e) => {
-                  (e.target as HTMLImageElement).src =
-                    "https://images.unsplash.com/photo-1555396273-367ea4eb4db5?auto=format&fit=crop&w=1200&q=80";
-                }}
-              />
+              {getShopCover(selectedOrder) && (
+                <img
+                  src={getShopCover(selectedOrder)!}
+                  alt={selectedOrder.restaurantName}
+                  className="w-full h-full object-cover opacity-90"
+                />
+              )}
               <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/40 to-transparent" />
 
               <button
@@ -469,23 +486,24 @@ export const OrdersPage: React.FC = () => {
               </button>
 
               <div className="absolute bottom-3 left-4 right-4 z-10 flex items-end gap-3">
-                <div className="w-14 h-14 rounded-full overflow-hidden border-2 border-white shadow-xl bg-white shrink-0">
-                  <img
-                    src={selectedOrder.restaurantLogo}
-                    alt={selectedOrder.restaurantName}
-                    className="w-full h-full object-cover"
-                    onError={(e) => {
-                      (e.target as HTMLImageElement).src = "/images/restaurants/McDonalds.png";
-                    }}
-                  />
+                <div className="w-14 h-14 rounded-full overflow-hidden border-2 border-white shadow-xl bg-white shrink-0 flex items-center justify-center">
+                  {getShopLogo(selectedOrder) ? (
+                    <img
+                      src={getShopLogo(selectedOrder)!}
+                      alt={selectedOrder.restaurantName}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <UtensilsCrossed className="w-6 h-6 text-[#FF5A00]" />
+                  )}
                 </div>
                 <div className="text-white min-w-0">
                   <h3 className="text-lg font-black truncate drop-shadow-sm">
                     {selectedOrder.restaurantName}
                   </h3>
-                  <p className="text-[11px] text-white/80">
-                    {selectedOrder.neighborhood}
-                  </p>
+                  {selectedOrder.neighborhood && (
+                    <p className="text-[11px] text-white/80">{selectedOrder.neighborhood}</p>
+                  )}
                 </div>
               </div>
             </div>
@@ -494,26 +512,32 @@ export const OrdersPage: React.FC = () => {
               <div className="bg-[#FAF8F5] p-3.5 rounded-2xl border border-[#0B1020]/6 flex items-center justify-between gap-3">
                 <div>
                   <span className="text-[10px] text-[#7A8194] font-bold uppercase block">
-                    Statut & Référence
+                    Référence
                   </span>
                   <div className="flex items-center gap-1.5 font-mono font-black text-[#0B1020]">
-                    <span>{selectedOrder.id}</span>
+                    <span>{(selectedOrder as any).order_number || selectedOrder.id}</span>
                     <button
-                      onClick={() => handleCopyId(selectedOrder.id)}
+                      onClick={() =>
+                        handleCopyId(String((selectedOrder as any).order_number || selectedOrder.id))
+                      }
                       className="p-1 rounded bg-white hover:text-[#FF5A00] transition-colors cursor-pointer border border-[#0B1020]/8"
                       title="Copier la référence"
                     >
-                      {copiedId ? <Check className="w-3 h-3 text-[#12A150]" /> : <Copy className="w-3 h-3 text-[#7A8194]" />}
+                      {copiedId ? (
+                        <Check className="w-3 h-3 text-[#12A150]" />
+                      ) : (
+                        <Copy className="w-3 h-3 text-[#7A8194]" />
+                      )}
                     </button>
                   </div>
                 </div>
 
                 <div className="text-right">
                   <span className="text-[10px] text-[#7A8194] font-bold uppercase block">
-                    {selectedOrder.status === "delivered" ? "Livrée le" : "Commandé le"}
+                    {isOrderDelivered(selectedOrder) ? "Livrée le" : "Commandé le"}
                   </span>
                   <span className="font-bold text-[#0B1020]">
-                    {selectedOrder.deliveredAt || selectedOrder.date}
+                    {selectedOrder.deliveredAt || selectedOrder.date || (selectedOrder as any).created_at}
                   </span>
                 </div>
               </div>
@@ -523,7 +547,7 @@ export const OrdersPage: React.FC = () => {
                   Votre commande
                 </span>
                 <div className="space-y-2 divide-y divide-[#0B1020]/6">
-                  {selectedOrder.items.map((item, idx) => (
+                  {(selectedOrder.items || []).map((item: any, idx: number) => (
                     <div key={idx} className="pt-2 first:pt-0 flex items-center justify-between gap-3">
                       <div className="flex items-center gap-2.5 min-w-0">
                         {item.image && (
@@ -531,10 +555,6 @@ export const OrdersPage: React.FC = () => {
                             src={item.image}
                             alt={item.name}
                             className="w-10 h-10 rounded-xl object-cover shrink-0 border border-[#0B1020]/8"
-                            onError={(e) => {
-                              (e.target as HTMLImageElement).src =
-                                "https://images.unsplash.com/photo-1550547660-d9450f859349?auto=format&fit=crop&w=200&q=80";
-                            }}
                           />
                         )}
                         <div className="min-w-0">
@@ -543,9 +563,7 @@ export const OrdersPage: React.FC = () => {
                             {item.name}
                           </p>
                           {item.options && (
-                            <p className="text-[10px] text-[#7A8194] truncate">
-                              {item.options}
-                            </p>
+                            <p className="text-[10px] text-[#7A8194] truncate">{item.options}</p>
                           )}
                         </div>
                       </div>
@@ -570,7 +588,9 @@ export const OrdersPage: React.FC = () => {
                   <div className="flex justify-between text-[#7A8194]">
                     <span>Frais de livraison</span>
                     <span className="font-bold text-[#0B1020]">
-                      {selectedOrder.deliveryFee === 0 ? "Gratuit" : `${selectedOrder.deliveryFee} DH`}
+                      {Number(selectedOrder.deliveryFee) === 0
+                        ? "Gratuit"
+                        : `${selectedOrder.deliveryFee} DH`}
                     </span>
                   </div>
                   <div className="pt-1.5 border-t border-[#0B1020]/6 flex justify-between items-baseline">
@@ -581,37 +601,42 @@ export const OrdersPage: React.FC = () => {
                   </div>
                   <div className="pt-1 text-[11px] text-[#7A8194] flex items-center justify-between">
                     <span>Mode de règlement :</span>
-                    <span className="font-bold text-[#0B1020]">{selectedOrder.paymentLabel || "Carte bancaire"}</span>
+                    <span className="font-bold text-[#0B1020]">
+                      {selectedOrder.paymentLabel ||
+                        (selectedOrder.paymentMethod === "cash" ? "Espèces" : "Carte bancaire")}
+                    </span>
                   </div>
                 </div>
               </div>
 
-              <div className="space-y-1.5 pt-1">
-                <span className="text-[11px] font-black uppercase tracking-wider text-[#7A8194] block">
-                  Adresse de livraison
-                </span>
-                <div className="bg-[#FAF8F5] p-3 rounded-2xl border border-[#0B1020]/6 flex items-start gap-2.5">
-                  <MapPin className="w-4 h-4 text-[#FF5A00] shrink-0 mt-0.5" />
-                  <div>
-                    <p className="font-black text-[#0B1020]">
-                      {selectedOrder.neighborhood}
-                      {selectedOrder.buildingNameNumber ? `, Bât. ${selectedOrder.buildingNameNumber}` : ""}
-                      {selectedOrder.floorNumber ? `, Étage ${selectedOrder.floorNumber}` : ""}
-                      {selectedOrder.doorNumber ? `, Porte ${selectedOrder.doorNumber}` : ""}
-                    </p>
-                    {selectedOrder.street && (
-                      <p className="text-[11px] text-[#7A8194]">
-                        {selectedOrder.street}
+              {selectedOrder.neighborhood && (
+                <div className="space-y-1.5 pt-1">
+                  <span className="text-[11px] font-black uppercase tracking-wider text-[#7A8194] block">
+                    Adresse de livraison
+                  </span>
+                  <div className="bg-[#FAF8F5] p-3 rounded-2xl border border-[#0B1020]/6 flex items-start gap-2.5">
+                    <MapPin className="w-4 h-4 text-[#FF5A00] shrink-0 mt-0.5" />
+                    <div>
+                      <p className="font-black text-[#0B1020]">
+                        {selectedOrder.neighborhood}
+                        {selectedOrder.buildingNameNumber
+                          ? `, Bât. ${selectedOrder.buildingNameNumber}`
+                          : ""}
+                        {selectedOrder.floorNumber ? `, Étage ${selectedOrder.floorNumber}` : ""}
+                        {selectedOrder.doorNumber ? `, Porte ${selectedOrder.doorNumber}` : ""}
                       </p>
-                    )}
-                    {selectedOrder.instructions && (
-                      <p className="text-[10px] text-[#3B4256] mt-1 bg-white px-2 py-0.5 rounded border border-[#0B1020]/6 inline-block font-semibold">
-                        Consigne : {selectedOrder.instructions}
-                      </p>
-                    )}
+                      {selectedOrder.street && (
+                        <p className="text-[11px] text-[#7A8194]">{selectedOrder.street}</p>
+                      )}
+                      {selectedOrder.instructions && (
+                        <p className="text-[10px] text-[#3B4256] mt-1 bg-white px-2 py-0.5 rounded border border-[#0B1020]/6 inline-block font-semibold">
+                          Consigne : {selectedOrder.instructions}
+                        </p>
+                      )}
+                    </div>
                   </div>
                 </div>
-              </div>
+              )}
             </div>
 
             <div className="p-4 border-t border-[#0B1020]/8 bg-white flex items-center justify-between gap-3 shrink-0">
@@ -621,14 +646,6 @@ export const OrdersPage: React.FC = () => {
               >
                 Fermer
               </button>
-
-              <Link
-                to={`/restaurants/${getShopSlug(selectedOrder.restaurantName)}`}
-                className="foodi-btn-primary py-2.5 px-5 rounded-2xl text-xs font-black shadow-md shadow-[#FF5A00]/25 flex items-center justify-center gap-1.5 cursor-pointer"
-              >
-                <span>Commander à nouveau</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </Link>
             </div>
           </div>
         </div>

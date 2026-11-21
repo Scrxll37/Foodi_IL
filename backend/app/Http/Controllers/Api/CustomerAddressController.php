@@ -12,15 +12,19 @@ class CustomerAddressController extends Controller
 {
     public function index(Request $request): JsonResponse
     {
-        $userId = $request->user()?->id ?? User::where('role', 'customer')->value('id') ?? 1;
+        $user = $this->resolveUser($request);
+        if (!$user) {
+            return response()->json([
+                'status' => 'success',
+                'data' => [],
+            ]);
+        }
 
-        $addresses = CustomerAddress::where('user_id', $userId)
+        $addresses = CustomerAddress::where('user_id', $user->id)
             ->orderByDesc('is_default')
             ->latest('updated_at')
             ->get()
-            ->map(function (CustomerAddress $a) {
-                return $this->formatAddress($a);
-            });
+            ->map(fn (CustomerAddress $a) => $this->formatAddress($a));
 
         return response()->json([
             'status' => 'success',
@@ -32,6 +36,7 @@ class CustomerAddressController extends Controller
     {
         $validated = $request->validate([
             'id' => 'nullable',
+            'user_id' => 'nullable',
             'type' => 'nullable|string',
             'neighborhood' => 'nullable|string',
             'street' => 'nullable|string',
@@ -45,35 +50,50 @@ class CustomerAddressController extends Controller
             'isDefault' => 'nullable|boolean',
         ]);
 
-        $userId = $request->user()?->id ?? User::where('role', 'customer')->value('id') ?? 1;
-        $user = User::find($userId);
-
-        $isDefault = !empty($validated['isDefault']) || $request->input('isDefault') === true;
-
-        if ($isDefault) {
-            CustomerAddress::where('user_id', $userId)->update(['is_default' => false]);
+        $user = $this->resolveUser($request);
+        if (!$user) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Utilisateur non authentifié.',
+            ], 401);
         }
+
+        $userId = $user->id;
+        $isDefault = !empty($validated['isDefault']) || $request->input('isDefault') === true;
 
         $id = $request->input('id');
         $address = null;
 
         if (!empty($id) && is_numeric($id)) {
-            $address = CustomerAddress::where('id', (int) $id)->where('user_id', $userId)->first();
+            $address = CustomerAddress::where('id', (int) $id)
+                ->where('user_id', $userId)
+                ->first();
         }
 
+        // Look up existing default BEFORE resetting is_default flags
         if (!$address && $isDefault) {
-            $address = CustomerAddress::where('user_id', $userId)->where('is_default', true)->first();
+            $address = CustomerAddress::where('user_id', $userId)
+                ->where('is_default', true)
+                ->first();
+        }
+
+        if ($isDefault) {
+            CustomerAddress::where('user_id', $userId)
+                ->when($address, fn ($q) => $q->where('id', '!=', $address->id))
+                ->update(['is_default' => false]);
         }
 
         $rawType = $request->input('type');
-        $validType = in_array($rawType, ['apartment', 'house', 'office', 'other']) ? $rawType : 'apartment';
+        $validType = in_array($rawType, ['apartment', 'house', 'office', 'other'], true)
+            ? $rawType
+            : 'apartment';
 
         $addressData = [
             'user_id' => $userId,
             'label' => $request->input('label') ?: 'Maison',
             'type' => $validType,
-            'recipient_name' => $request->input('recipientName') ?: ($user?->name ?: 'Client Foodi'),
-            'recipient_phone' => $request->input('recipientPhone') ?: ($user?->phone_number ?: '+212 6 71 82 93 04'),
+            'recipient_name' => $request->input('recipientName') ?: ($user->name ?: 'Client Foodi'),
+            'recipient_phone' => $request->input('recipientPhone') ?: ($user->phone_number ?: ''),
             'neighborhood' => $request->input('neighborhood') ?: 'Talborjt',
             'street_address' => $request->input('street') ?: 'Agadir',
             'city' => $request->input('city') ?: 'Agadir',
@@ -100,6 +120,42 @@ class CustomerAddressController extends Controller
             'address' => $formatted,
             'data' => $formatted,
         ], 200);
+    }
+
+    private function resolveUser(Request $request): ?User
+    {
+        if ($request->user()) {
+            return $request->user();
+        }
+
+        $id = $request->input('user_id')
+            ?? $request->query('user_id')
+            ?? $request->header('X-User-Id');
+
+        if (!empty($id) && is_numeric($id)) {
+            $user = User::find((int) $id);
+            if ($user) return $user;
+        }
+
+        $email = $request->input('email') ?? $request->query('email');
+        if (!empty($email)) {
+            $user = User::where('email', strtolower(trim($email)))->first();
+            if ($user) return $user;
+        }
+
+        // Fallback: parse foodi_session cookie set by frontend
+        $rawCookie = $request->cookie('foodi_session');
+        if ($rawCookie) {
+            $decoded = json_decode(urldecode($rawCookie), true);
+            if (!empty($decoded['id']) && is_numeric($decoded['id'])) {
+                return User::find((int) $decoded['id']);
+            }
+            if (!empty($decoded['email'])) {
+                return User::where('email', strtolower(trim($decoded['email'])))->first();
+            }
+        }
+
+        return null;
     }
 
     private function formatAddress(CustomerAddress $a): array

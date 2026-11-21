@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Enums\UserRole;
 use App\Http\Controllers\Controller;
 use App\Models\DriverProfile;
 use App\Models\Restaurant;
@@ -31,11 +32,15 @@ class PartnerApplicationController extends Controller
             'registration_card_path' => 'nullable|string',
         ]);
 
-        $userId = $request->input('user_id');
-        if (!$userId || !User::where('id', $userId)->exists()) {
-            $user = User::where('role', 'driver')->first() ?: User::first();
-            $userId = $user ? $user->id : 1;
+        $user = $this->resolveUser($request);
+        if (!$user) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Veuillez vous connecter avant de soumettre votre candidature.',
+            ], 401);
         }
+
+        $userId = $user->id;
 
         $existingProfile = DriverProfile::where('user_id', $userId)->first();
         if ($existingProfile) {
@@ -49,9 +54,13 @@ class PartnerApplicationController extends Controller
 
         if ($request->filled('phone') || $request->filled('full_name')) {
             $updateUser = [];
-            if ($request->filled('phone')) $updateUser['phone_number'] = $request->input('phone');
-            if ($request->filled('full_name')) $updateUser['name'] = $request->input('full_name');
-            User::where('id', $userId)->update($updateUser);
+            if ($request->filled('phone')) {
+                $updateUser['phone_number'] = trim($request->input('phone'));
+            }
+            if ($request->filled('full_name')) {
+                $updateUser['name'] = trim($request->input('full_name'));
+            }
+            $user->update($updateUser);
         }
 
         $avatarPath = $this->saveBase64Image($request->input('avatar_path'), 'drivers', 'avatar-' . $userId);
@@ -61,7 +70,7 @@ class PartnerApplicationController extends Controller
 
         $profile = DriverProfile::create([
             'user_id' => $userId,
-            'cin_number' => $validated['cin_number'],
+            'cin_number' => strtoupper(trim($validated['cin_number'])),
             'license_number' => $validated['license_number'] ?? null,
             'vehicle_type' => $validated['vehicle_type'],
             'vehicle_brand' => $validated['vehicle_brand'] ?? null,
@@ -79,20 +88,22 @@ class PartnerApplicationController extends Controller
             'current_longitude' => -9.5981,
         ]);
 
-        DB::table('notifications')->insert([
-            'id' => (string) Str::uuid(),
-            'type' => 'App\Notifications\DriverApplicationSubmitted',
-            'notifiable_type' => 'App\Models\User',
-            'notifiable_id' => $userId,
-            'data' => json_encode([
-                'title' => 'Candidature livreur reçue',
-                'message' => 'Votre dossier pour devenir coursier Foodi à Agadir a été reçu. Statut : En attente de validation.',
-                'type' => 'driver',
-            ]),
-            'read_at' => null,
-            'created_at' => now(),
-            'updated_at' => now(),
-        ]);
+        try {
+            DB::table('notifications')->insert([
+                'id' => (string) Str::uuid(),
+                'type' => 'App\Notifications\DriverApplicationSubmitted',
+                'notifiable_type' => 'App\Models\User',
+                'notifiable_id' => $userId,
+                'data' => json_encode([
+                    'title' => 'Candidature livreur reçue',
+                    'message' => 'Votre dossier pour devenir coursier Foodi à Agadir a été reçu. Statut : En attente de validation.',
+                    'type' => 'driver',
+                ]),
+                'read_at' => null,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        } catch (\Throwable $e) {}
 
         return response()->json([
             'success' => true,
@@ -119,11 +130,15 @@ class PartnerApplicationController extends Controller
             'cover_image_path' => 'nullable|string',
         ]);
 
-        $userId = $request->input('user_id');
-        if (!$userId || !User::where('id', $userId)->exists()) {
-            $user = User::where('role', 'restaurant')->first() ?: User::first();
-            $userId = $user ? $user->id : 1;
+        $user = $this->resolveUser($request);
+        if (!$user) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Veuillez vous connecter avant de soumettre votre demande.',
+            ], 401);
         }
+
+        $userId = $user->id;
 
         $existingRestaurant = Restaurant::where('created_by', $userId)->first();
         if ($existingRestaurant) {
@@ -135,10 +150,7 @@ class PartnerApplicationController extends Controller
             ], 422);
         }
 
-        $baseSlug = Str::slug($validated['name']);
-        if (empty($baseSlug)) {
-            $baseSlug = 'restaurant-' . time();
-        }
+        $baseSlug = Str::slug($validated['name']) ?: ('restaurant-' . time());
         $slug = $baseSlug;
         $counter = 1;
         while (Restaurant::where('slug', $slug)->exists()) {
@@ -176,20 +188,22 @@ class PartnerApplicationController extends Controller
             'estimated_prep_time_minutes' => 25,
         ]);
 
-        DB::table('notifications')->insert([
-            'id' => (string) Str::uuid(),
-            'type' => 'App\Notifications\RestaurantPartnerApplied',
-            'notifiable_type' => 'App\Models\User',
-            'notifiable_id' => $userId,
-            'data' => json_encode([
-                'title' => 'Demande restaurant soumise',
-                'message' => 'La demande d\'inscription pour "' . $validated['name'] . '" est en cours d\'examen par l\'équipe Foodi Agadir.',
-                'type' => 'restaurant',
-            ]),
-            'read_at' => null,
-            'created_at' => now(),
-            'updated_at' => now(),
-        ]);
+        try {
+            DB::table('notifications')->insert([
+                'id' => (string) Str::uuid(),
+                'type' => 'App\Notifications\RestaurantPartnerApplied',
+                'notifiable_type' => 'App\Models\User',
+                'notifiable_id' => $userId,
+                'data' => json_encode([
+                    'title' => 'Demande restaurant soumise',
+                    'message' => 'La demande d\'inscription pour "' . $validated['name'] . '" est en cours d\'examen par l\'équipe Foodi Agadir.',
+                    'type' => 'restaurant',
+                ]),
+                'read_at' => null,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        } catch (\Throwable $e) {}
 
         return response()->json([
             'success' => true,
@@ -247,10 +261,12 @@ class PartnerApplicationController extends Controller
                     'status' => 'pending',
                     'appliedDate' => $r->applied_at ? date('d M Y', strtotime($r->applied_at)) : 'Récemment',
                     'logo' => $r->logo_path ?: '/images/restaurants/crusti.jpg',
+                    'rating' => (float) ($r->rating_cache ?? 5.0),
+                    'totalOrders' => 0,
                     'branches' => [],
                     'branchesCount' => 1,
-                    'commissionRate' => 15,
-                    'deliveryPricingMode' => 'km',
+                    'commissionRate' => (float) ($r->commission_percentage ?? 15),
+                    'deliveryPricingMode' => $r->delivery_pricing_mode === 'fixed' ? 'fixed' : 'km',
                     'customDeliveryFee' => (float) ($r->base_delivery_fee ?? 12),
                 ];
             });
@@ -268,7 +284,8 @@ class PartnerApplicationController extends Controller
         $id = $request->input('id');
         $action = $request->input('status') ?? $request->input('action');
 
-        $isApproved = ($action === 'active' || $action === 'approved');
+        $isApproved = in_array($action, ['active', 'approved'], true);
+        $isSuspended = ($action === 'suspended');
 
         if ($type === 'driver') {
             $profile = DriverProfile::where('id', $id)
@@ -279,31 +296,44 @@ class PartnerApplicationController extends Controller
                 return response()->json(['success' => false, 'message' => 'Profil coursier non trouvé'], 404);
             }
 
+            if ($isSuspended) {
+                $profile->is_available = false;
+                $profile->is_online = false;
+                $profile->save();
+
+                return response()->json([
+                    'success' => true,
+                    'message' => 'Compte coursier suspendu avec succès',
+                ]);
+            }
+
             $profile->approval_status = $isApproved ? 'approved' : 'rejected';
             $profile->is_available = $isApproved;
             $profile->save();
 
             if ($profile->user_id) {
                 User::where('id', $profile->user_id)->update([
-                    'role' => $isApproved ? \App\Enums\UserRole::Driver : \App\Enums\UserRole::Customer,
+                    'role' => $isApproved ? UserRole::Driver : UserRole::Customer,
                 ]);
 
-                DB::table('notifications')->insert([
-                    'id' => (string) Str::uuid(),
-                    'type' => 'App\Notifications\DriverApplicationReviewed',
-                    'notifiable_type' => 'App\Models\User',
-                    'notifiable_id' => $profile->user_id,
-                    'data' => json_encode([
-                        'title' => $isApproved ? 'Candidature livreur acceptée !' : 'Candidature non retenue',
-                        'message' => $isApproved
-                            ? 'Félicitations ! Votre dossier a été validé par l\'administration. Vous pouvez maintenant vous connecter à votre espace coursier.'
-                            : 'Votre candidature de livreur n\'a pas été retenue par l\'administration.',
-                        'type' => 'driver',
-                    ]),
-                    'read_at' => null,
-                    'created_at' => now(),
-                    'updated_at' => now(),
-                ]);
+                try {
+                    DB::table('notifications')->insert([
+                        'id' => (string) Str::uuid(),
+                        'type' => 'App\Notifications\DriverApplicationReviewed',
+                        'notifiable_type' => 'App\Models\User',
+                        'notifiable_id' => $profile->user_id,
+                        'data' => json_encode([
+                            'title' => $isApproved ? 'Candidature livreur acceptée !' : 'Candidature non retenue',
+                            'message' => $isApproved
+                                ? "Félicitations ! Votre dossier a été validé par l'administration. Vous pouvez maintenant vous connecter à votre espace coursier."
+                                : "Votre candidature de livreur n'a pas été retenue par l'administration.",
+                            'type' => 'driver',
+                        ]),
+                        'read_at' => null,
+                        'created_at' => now(),
+                        'updated_at' => now(),
+                    ]);
+                } catch (\Throwable $e) {}
             }
 
             return response()->json([
@@ -321,34 +351,49 @@ class PartnerApplicationController extends Controller
                 return response()->json(['success' => false, 'message' => 'Restaurant non trouvé'], 404);
             }
 
+            if ($isSuspended) {
+                $restaurant->status = 'inactive';
+                $restaurant->save();
+
+                return response()->json([
+                    'success' => true,
+                    'message' => 'Restaurant suspendu avec succès',
+                ]);
+            }
+
             $restaurant->approval_status = $isApproved ? 'approved' : 'rejected';
             $restaurant->status = $isApproved ? 'active' : 'inactive';
             $restaurant->save();
 
             if ($restaurant->created_by) {
                 User::where('id', $restaurant->created_by)->update([
-                    'role' => $isApproved ? \App\Enums\UserRole::RestaurantManager : \App\Enums\UserRole::Customer,
+                    'role' => $isApproved ? UserRole::RestaurantManager : UserRole::Customer,
                 ]);
 
-                DB::table('notifications')->insert([
-                    'id' => (string) Str::uuid(),
-                    'type' => 'App\Notifications\RestaurantApplicationReviewed',
-                    'notifiable_type' => 'App\Models\User',
-                    'notifiable_id' => $restaurant->created_by,
-                    'data' => json_encode([
-                        'title' => $isApproved ? 'Demande restaurant acceptée !' : 'Demande restaurant refusée',
-                        'message' => $isApproved
-                            ? 'Félicitations ! Votre établissement "' . $restaurant->name . '" a été validé. Il est désormais actif sur Foodi et vous avez accès à votre espace restaurateur.'
-                            : 'Votre demande d\'adhésion pour "' . $restaurant->name . '" a été refusée par l\'administration.',
-                        'type' => 'restaurant',
-                    ]),
-                    'read_at' => null,
-                    'created_at' => now(),
-                    'updated_at' => now(),
-                ]);
+                try {
+                    DB::table('notifications')->insert([
+                        'id' => (string) Str::uuid(),
+                        'type' => 'App\Notifications\RestaurantApplicationReviewed',
+                        'notifiable_type' => 'App\Models\User',
+                        'notifiable_id' => $restaurant->created_by,
+                        'data' => json_encode([
+                            'title' => $isApproved ? 'Demande restaurant acceptée !' : 'Demande restaurant refusée',
+                            'message' => $isApproved
+                                ? 'Félicitations ! Votre établissement "' . $restaurant->name . '" a été validé. Il est désormais actif sur Foodi et vous avez accès à votre espace restaurateur.'
+                                : 'Votre demande d\'adhésion pour "' . $restaurant->name . '" a été refusée par l\'administration.',
+                            'type' => 'restaurant',
+                        ]),
+                        'read_at' => null,
+                        'created_at' => now(),
+                        'updated_at' => now(),
+                    ]);
+                } catch (\Throwable $e) {}
             }
 
-            return response()->json(['success' => true, 'message' => $isApproved ? 'Restaurant approuvé et activé avec succès' : 'Restaurant refusé']);
+            return response()->json([
+                'success' => true,
+                'message' => $isApproved ? 'Restaurant approuvé et activé avec succès' : 'Restaurant refusé',
+            ]);
         }
 
         return response()->json(['success' => false, 'message' => 'Type invalide'], 422);
@@ -356,12 +401,8 @@ class PartnerApplicationController extends Controller
 
     public function checkApplicationStatus(Request $request): JsonResponse
     {
-        $userId = $request->query('user_id');
-        if (!$userId && $request->user()) {
-            $userId = $request->user()->id;
-        }
-
-        if (!$userId) {
+        $user = $this->resolveUser($request);
+        if (!$user) {
             return response()->json([
                 'success' => true,
                 'hasDriverApplication' => false,
@@ -373,8 +414,8 @@ class PartnerApplicationController extends Controller
             ]);
         }
 
-        $driver = DriverProfile::where('user_id', $userId)->first();
-        $restaurant = Restaurant::where('created_by', $userId)->first();
+        $driver = DriverProfile::where('user_id', $user->id)->first();
+        $restaurant = Restaurant::where('created_by', $user->id)->first();
 
         return response()->json([
             'success' => true,
@@ -401,6 +442,32 @@ class PartnerApplicationController extends Controller
         ]);
     }
 
+    private function resolveUser(Request $request): ?User
+    {
+        if ($request->user()) {
+            return $request->user();
+        }
+
+        $id = $request->input('user_id')
+            ?? $request->query('user_id')
+            ?? $request->header('X-User-Id');
+
+        if (!empty($id) && is_numeric($id)) {
+            $user = User::find((int) $id);
+            if ($user) return $user;
+        }
+
+        $rawCookie = $request->cookie('foodi_session');
+        if ($rawCookie) {
+            $decoded = json_decode(urldecode($rawCookie), true);
+            if (!empty($decoded['id']) && is_numeric($decoded['id'])) {
+                return User::find((int) $decoded['id']);
+            }
+        }
+
+        return null;
+    }
+
     private function saveBase64Image(?string $base64Data, string $subDir, string $filePrefix): ?string
     {
         if (empty($base64Data)) {
@@ -411,15 +478,19 @@ class PartnerApplicationController extends Controller
             return $base64Data;
         }
 
-        if (!preg_match('/^data:image\/(png|jpeg|jpg);base64,(.+)$/is', $base64Data, $matches)) {
+        if (!preg_match('/^data:image\/(png|jpeg|jpg|webp);base64,(.+)$/is', $base64Data, $matches)) {
             return null;
         }
 
         $rawMime = strtolower($matches[1]);
-        $extension = ($rawMime === 'png') ? 'png' : 'jpg';
-        $encodedData = $matches[2];
-        $binary = base64_decode($encodedData, true);
-        if ($binary === false) {
+        $extension = match ($rawMime) {
+            'png' => 'png',
+            'webp' => 'webp',
+            default => 'jpg',
+        };
+
+        $binary = base64_decode($matches[2], true);
+        if ($binary === false || strlen($binary) > 5 * 1024 * 1024) {
             return null;
         }
 
@@ -429,8 +500,7 @@ class PartnerApplicationController extends Controller
         }
 
         $filename = $filePrefix . '-' . time() . '.' . $extension;
-        $fullPath = $destDir . DIRECTORY_SEPARATOR . $filename;
-        file_put_contents($fullPath, $binary);
+        file_put_contents($destDir . DIRECTORY_SEPARATOR . $filename, $binary);
 
         $backendDir = public_path('images/' . $subDir);
         if (!is_dir($backendDir)) {

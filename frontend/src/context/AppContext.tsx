@@ -18,6 +18,21 @@ export interface CartConflictData {
   newRestaurantName: string;
 }
 
+interface LoginDetails {
+  name?: string;
+  phone?: string;
+  email?: string;
+  role?: "client" | "driver" | "restaurant" | "admin";
+  id?: string | number;
+  remember?: boolean;
+  restaurantId?: string | number | null;
+  restaurant_id?: string | number | null;
+  branchId?: string | number | null;
+  branch_id?: string | number | null;
+  restaurantSlug?: string | null;
+  [key: string]: any;
+}
+
 interface AppContextType {
   cart: CartItem[];
   addToCart: (item: Omit<CartItem, "id">, source?: HTMLElement | { x: number; y: number } | null) => void;
@@ -32,7 +47,7 @@ interface AppContextType {
   isNotifOpen: boolean;
   setIsNotifOpen: (open: boolean) => void;
   user: UserProfile;
-  login: (identifier: string, details?: { name?: string; phone?: string; email?: string; role?: "client" | "driver" | "restaurant" | "admin"; id?: string | number }) => void;
+  login: (identifier: string, details?: LoginDetails) => void;
   updateProfile: (data: Partial<UserProfile>) => Promise<void>;
   logout: () => void;
   address: UserAddress;
@@ -55,36 +70,47 @@ const defaultGuestUser: UserProfile = {
   name: "",
   phone: "",
   email: "",
-  isLoggedIn: false
+  isLoggedIn: false,
 };
 
 const defaultAddr: UserAddress = {
-  id: "addr_default",
+  id: "",
   type: "apartment",
-  neighborhood: "Talborjt",
-  street: "Avenue Hassan II",
+  neighborhood: "Agadir",
+  street: "",
   city: "Agadir",
-  buildingNameNumber: "Résidence Al Waha, Imm B",
-  floorNumber: "3",
-  doorNumber: "12",
-  instructions: "Sonner à l'interphone B12",
+  buildingNameNumber: "",
+  floorNumber: "",
+  doorNumber: "",
+  instructions: "",
   lat: 30.4278,
   lng: -9.5981,
   isDefault: true,
 };
 
-const DEFAULT_NOTIFICATIONS: FoodiNotification[] = [
-  {
-    id: "notif-1",
-    title: "Bienvenue sur Foodi !",
-    message: "Découvrez les meilleures enseignes d'Agadir livrées chez vous en quelques clics.",
-    time: "À l'instant",
-    isRead: false,
-    type: "system",
-  },
-];
+// One-time cleanup of any legacy localStorage keys outside session, cart, and favorites
+function purgeNonEssentialStorage() {
+  if (typeof window === "undefined") return;
+  const ALLOWED_KEYS = new Set([
+    "foodi_authenticated",
+    "foodi_user",
+    "foodi_cart",
+    "foodi_favorites",
+  ]);
+  try {
+    Object.keys(localStorage).forEach((key) => {
+      if (key.startsWith("foodi_") && !ALLOWED_KEYS.has(key)) {
+        localStorage.removeItem(key);
+      }
+    });
+  } catch {}
+}
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  useEffect(() => {
+    purgeNonEssentialStorage();
+  }, []);
+
   const [cart, setCart] = useState<CartItem[]>(() => {
     try {
       const stored = localStorage.getItem("foodi_cart");
@@ -94,16 +120,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   });
 
+  const [rememberSession, setRememberSession] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("foodi_authenticated") === "true";
+    } catch {
+      return true;
+    }
+  });
+
   const [user, setUser] = useState<UserProfile>(() => {
     try {
-      const isAuth = localStorage.getItem("foodi_authenticated");
-      if (isAuth === "true") {
+      if (localStorage.getItem("foodi_authenticated") === "true") {
         const stored = localStorage.getItem("foodi_user");
         if (stored) {
           const parsed = JSON.parse(stored);
-          if (parsed && parsed.isLoggedIn) {
-            return parsed;
-          }
+          if (parsed && parsed.isLoggedIn) return parsed;
+        }
+      }
+      if (sessionStorage.getItem("foodi_authenticated") === "true") {
+        const stored = sessionStorage.getItem("foodi_user");
+        if (stored) {
+          const parsed = JSON.parse(stored);
+          if (parsed && parsed.isLoggedIn) return parsed;
         }
       }
       const cookieUser = getSessionCookie();
@@ -125,23 +163,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   });
 
-  const [address, setAddress] = useState<UserAddress>(() => {
-    try {
-      const stored = localStorage.getItem("foodi_address");
-      return stored ? JSON.parse(stored) : defaultAddr;
-    } catch {
-      return defaultAddr;
-    }
-  });
-
-  const [notifications, setNotifications] = useState<FoodiNotification[]>(() => {
-    try {
-      const stored = localStorage.getItem("foodi_notifications");
-      return stored ? JSON.parse(stored) : DEFAULT_NOTIFICATIONS;
-    } catch {
-      return DEFAULT_NOTIFICATIONS;
-    }
-  });
+  // Kept in React state only (fetched from MySQL, never persisted to localStorage)
+  const [address, setAddress] = useState<UserAddress>(defaultAddr);
+  const [notifications, setNotifications] = useState<FoodiNotification[]>([]);
 
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [isCartAnimating, setIsCartAnimating] = useState(false);
@@ -150,6 +174,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   useEffect(() => {
     preloadBrandAssets();
+    if (!user?.isLoggedIn) {
+      setAddress(defaultAddr);
+      return;
+    }
     fetchCustomerAddresses()
       .then((addresses) => {
         if (addresses && addresses.length > 0) {
@@ -158,12 +186,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
       })
       .catch(() => {});
-  }, []);
+  }, [user?.id, user?.isLoggedIn]);
 
   const refreshNotifications = async () => {
+    if (!user?.isLoggedIn || !user?.id) {
+      setNotifications([]);
+      return;
+    }
     try {
-      const notifs = await fetchNotifications(user?.id);
-      if (notifs && notifs.length > 0) {
+      const notifs = await fetchNotifications(user.id);
+      if (Array.isArray(notifs)) {
         setNotifications(notifs);
       }
     } catch {}
@@ -171,7 +203,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   useEffect(() => {
     refreshNotifications();
-  }, [user?.id]);
+  }, [user?.id, user?.isLoggedIn]);
 
   useEffect(() => {
     try {
@@ -188,28 +220,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const isFavorite = (slug: string) => favorites.includes(slug);
 
   useEffect(() => {
-    localStorage.setItem("foodi_cart", JSON.stringify(cart));
+    try {
+      localStorage.setItem("foodi_cart", JSON.stringify(cart));
+    } catch {}
   }, [cart]);
 
   useEffect(() => {
-    if (user.isLoggedIn) {
-      localStorage.setItem("foodi_user", JSON.stringify(user));
-      localStorage.setItem("foodi_authenticated", "true");
-      setSessionCookie(user);
-    } else {
-      localStorage.removeItem("foodi_user");
-      localStorage.removeItem("foodi_authenticated");
-      clearSessionCookie();
-    }
-  }, [user]);
-
-  useEffect(() => {
-    localStorage.setItem("foodi_address", JSON.stringify(address));
-  }, [address]);
-
-  useEffect(() => {
-    localStorage.setItem("foodi_notifications", JSON.stringify(notifications));
-  }, [notifications]);
+    try {
+      if (user.isLoggedIn) {
+        const targetStorage = rememberSession ? localStorage : sessionStorage;
+        const otherStorage = rememberSession ? sessionStorage : localStorage;
+        targetStorage.setItem("foodi_user", JSON.stringify(user));
+        targetStorage.setItem("foodi_authenticated", "true");
+        otherStorage.removeItem("foodi_user");
+        otherStorage.removeItem("foodi_authenticated");
+        setSessionCookie(user);
+      } else {
+        localStorage.removeItem("foodi_user");
+        localStorage.removeItem("foodi_authenticated");
+        sessionStorage.removeItem("foodi_user");
+        sessionStorage.removeItem("foodi_authenticated");
+        clearSessionCookie();
+      }
+    } catch {}
+  }, [user, rememberSession]);
 
   const applyItemToCart = (item: Omit<CartItem, "id">, source?: HTMLElement | { x: number; y: number } | null) => {
     const existingIndex = cart.findIndex(
@@ -227,7 +261,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } else {
       const newItem: CartItem = {
         ...item,
-        id: `${item.dishId}-${Date.now()}`
+        id: `${item.dishId}-${Date.now()}`,
       };
       setCart((prev) => [...prev, newItem]);
     }
@@ -298,12 +332,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         [
           { transform: "translate3d(0, 0, 0) scale(1)", opacity: 1 },
           { transform: `translate3d(${deltaX * 0.45}px, ${midY}px, 0) scale(1.15)`, opacity: 0.95, offset: 0.35 },
-          { transform: `translate3d(${deltaX}px, ${deltaY}px, 0) scale(0.2)`, opacity: 0 }
+          { transform: `translate3d(${deltaX}px, ${deltaY}px, 0) scale(0.2)`, opacity: 0 },
         ],
         {
           duration: 650,
           easing: "cubic-bezier(0.25, 0.9, 0.3, 1)",
-          fill: "forwards"
+          fill: "forwards",
         }
       );
       anim.onfinish = () => {
@@ -341,7 +375,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setConflictData({
         pendingItem: item,
         currentRestaurantName: cart[0].restaurantName || "le restaurant actuel",
-        newRestaurantName: item.restaurantName || "le nouveau restaurant"
+        newRestaurantName: item.restaurantName || "le nouveau restaurant",
       });
       return;
     }
@@ -354,7 +388,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const itemToInsert = conflictData.pendingItem;
     const newItem: CartItem = {
       ...itemToInsert,
-      id: `${itemToInsert.dishId}-${Date.now()}`
+      id: `${itemToInsert.dishId}-${Date.now()}`,
     };
     setCart([newItem]);
     setConflictData(null);
@@ -387,34 +421,29 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setCart([]);
   };
 
-  const login = (
-    identifier: string,
-    details?: { name?: string; phone?: string; email?: string; role?: "client" | "driver" | "restaurant" | "admin"; id?: string | number }
-  ) => {
-    localStorage.removeItem("foodi_restaurant_session");
+  const login = (identifier: string, details?: LoginDetails) => {
+    purgeNonEssentialStorage();
     sessionStorage.clear();
+    const { remember, ...userDetails } = details || {};
+    const shouldRemember = remember !== false;
     const isPhone = identifier.includes("+") || /^\d+$/.test(identifier.replace(/\s+/g, ""));
     const updated: UserProfile = {
-      id: details?.id,
-      name: details?.name || "Fayçal Agadir",
-      email: details?.email || (isPhone ? "faycal@foodi.ma" : identifier),
-      phone: details?.phone || (isPhone ? identifier : "+212 6 12 34 56 78"),
-      role: details?.role || "client",
-      isLoggedIn: true
+      ...userDetails,
+      id: userDetails.id,
+      name: userDetails.name || "",
+      email: userDetails.email || (!isPhone ? identifier : ""),
+      phone: userDetails.phone || (isPhone ? identifier : ""),
+      role: userDetails.role || "client",
+      restaurantId: userDetails.restaurantId ?? userDetails.restaurant_id ?? null,
+      branchId: userDetails.branchId ?? userDetails.branch_id ?? null,
+      isLoggedIn: true,
     };
-    localStorage.setItem("foodi_authenticated", "true");
-    localStorage.setItem("foodi_user", JSON.stringify(updated));
+    setRememberSession(shouldRemember);
     setUser(updated);
   };
 
   const updateProfile = async (data: Partial<UserProfile>) => {
-    setUser((prev) => {
-      const updated = { ...prev, ...data };
-      try {
-        localStorage.setItem("foodi_user", JSON.stringify(updated));
-      } catch {}
-      return updated;
-    });
+    setUser((prev) => ({ ...prev, ...data }));
 
     try {
       const payload: any = {
@@ -432,13 +461,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       const res = await apiUpdateProfile(payload);
       if (res && res.user) {
-        setUser((prev) => {
-          const synced = { ...prev, ...res.user, isLoggedIn: true };
-          try {
-            localStorage.setItem("foodi_user", JSON.stringify(synced));
-          } catch {}
-          return synced;
-        });
+        setUser((prev) => ({ ...prev, ...res.user, isLoggedIn: true }));
       }
     } catch (err) {
       console.warn("Could not sync profile to MySQL:", err);
@@ -448,17 +471,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const logout = () => {
     localStorage.removeItem("foodi_authenticated");
     localStorage.removeItem("foodi_user");
-    localStorage.removeItem("foodi_restaurant_session");
+    localStorage.removeItem("foodi_cart");
+    clearSessionCookie();
+    purgeNonEssentialStorage();
     sessionStorage.clear();
+    setRememberSession(true);
     setUser(defaultGuestUser);
+    setAddress(defaultAddr);
+    setNotifications([]);
     setCart([]);
   };
 
   const saveAddress = (addr: UserAddress) => {
     setAddress(addr);
-    try {
-      localStorage.setItem("foodi_address", JSON.stringify(addr));
-    } catch {}
     saveCustomerAddress(addr).catch((err) => {
       console.warn("Could not sync address to server:", err);
     });
@@ -513,7 +538,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         cancelConflict,
         favorites,
         toggleFavorite,
-        isFavorite
+        isFavorite,
       }}
     >
       {children}

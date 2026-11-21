@@ -12,18 +12,17 @@ import {
   ShieldCheck,
   ChevronRight,
   Info,
-  ThumbsUp
+  ThumbsUp,
+  Store
 } from "lucide-react";
 import { HomeHeader } from "../components/HomeHeader";
 import { MobileBottomNav } from "../components/MobileBottomNav";
 import { DishModal } from "../components/DishModal";
 import { Footer } from "../components/Footer";
 import { Loader } from "../components/Loader";
-import { fetchRestaurant, getStoredRestaurant, getStoredRestaurants } from "../services/api";
+import { fetchRestaurant, getStoredRestaurant } from "../services/api";
 import { Restaurant, Dish } from "../types";
 import { useApp } from "../context/AppContext";
-
- 
 
 const getDishFallbackDescription = (dishName: string, categoryName: string): string => {
   const d = dishName.toLowerCase();
@@ -78,22 +77,27 @@ export const RestaurantDetailPage: React.FC = () => {
   const [activeCategoryId, setActiveCategoryId] = useState<string>("all");
   const [selectedDish, setSelectedDish] = useState<Dish | null>(null);
   const [isInfoModalOpen, setIsInfoModalOpen] = useState(false);
+  const [coverFailed, setCoverFailed] = useState(false);
+  const [logoFailed, setLogoFailed] = useState(false);
 
   const loadRestaurantData = useCallback(() => {
-    if (!slug) return;
+    if (!slug) {
+      setPageLoading(false);
+      return;
+    }
     fetchRestaurant(slug, true)
       .then((data) => {
         if (data && data.name) {
           setRestaurant(data);
+          setCoverFailed(false);
+          setLogoFailed(false);
         }
       })
       .catch((err) => {
         console.warn("Could not load restaurant:", err);
       })
       .finally(() => {
-        setTimeout(() => {
-          setPageLoading(false);
-        }, 300);
+        setPageLoading(false);
       });
   }, [slug]);
 
@@ -103,14 +107,14 @@ export const RestaurantDetailPage: React.FC = () => {
     return () => window.removeEventListener("focus", loadRestaurantData);
   }, [loadRestaurantData]);
 
-  const satisfactionRate = useMemo(() => {
-    if (!restaurant) return 96;
-    const score = Math.round((Number(restaurant.rating || 4.5) / 5) * 100);
-    return Math.min(99, Math.max(78, score));
+  const verifiedReviewCount = useMemo(() => {
+    return Math.max(0, Number(restaurant?.reviewCount ?? 0));
   }, [restaurant]);
 
-  const verifiedReviewCount = useMemo(() => {
-    return Number(restaurant?.reviewCount) || 142;
+  const satisfactionRate = useMemo(() => {
+    if (!restaurant || !restaurant.rating) return null;
+    const score = Math.round((Number(restaurant.rating) / 5) * 100);
+    return Math.min(100, Math.max(50, score));
   }, [restaurant]);
 
   const allDishes = useMemo(() => {
@@ -129,6 +133,7 @@ export const RestaurantDetailPage: React.FC = () => {
   }, [allDishes]);
 
   const handleDishClick = (dish: Dish, source?: HTMLElement | null) => {
+    if (dish.isAvailable === false) return;
     if (!user.isLoggedIn) {
       navigate(`/login?redirect=${encodeURIComponent(window.location.pathname)}`);
       return;
@@ -137,15 +142,20 @@ export const RestaurantDetailPage: React.FC = () => {
     if (dish.hasOptions) {
       setSelectedDish(dish);
     } else {
-      addToCart({
-        dishId: dish.id,
-        restaurantId: restaurant.id,
-        restaurantName: restaurant.name,
-        name: dish.name,
-        price: dish.price,
-        image: dish.image,
-        quantity: 1
-      }, source);
+      const effectivePrice =
+        dish.promoPrice && dish.promoPrice > 0 ? dish.promoPrice : dish.price;
+      addToCart(
+        {
+          dishId: dish.id,
+          restaurantId: restaurant.id,
+          restaurantName: restaurant.name,
+          name: dish.name,
+          price: effectivePrice,
+          image: dish.image,
+          quantity: 1
+        },
+        source
+      );
     }
   };
 
@@ -190,9 +200,38 @@ export const RestaurantDetailPage: React.FC = () => {
     return restaurant.categories;
   }, [restaurant, activeCategoryId, promoDishes]);
 
-  if (pageLoading || !restaurant || !restaurant.id || !Array.isArray(restaurant.categories)) {
+  if (pageLoading && !restaurant) {
     return <Loader fullScreen message="Chargement du restaurant et de la carte..." />;
   }
+
+  if (!restaurant || !restaurant.id || !Array.isArray(restaurant.categories)) {
+    return (
+      <div className="min-h-screen bg-[#FAF8F5] flex flex-col justify-between">
+        <div>
+          <HomeHeader showBackButton />
+          <main className="max-w-lg mx-auto px-4 py-20 text-center space-y-4">
+            <div className="w-16 h-16 rounded-2xl bg-[#FFF3EA] text-[#FF5A00] flex items-center justify-center mx-auto">
+              <Store className="w-8 h-8" />
+            </div>
+            <h1 className="text-xl font-black text-[#0B1020]">Restaurant introuvable</h1>
+            <p className="text-xs text-[#7A8194]">
+              Cet établissement n'est plus disponible ou le lien est incorrect.
+            </p>
+            <button
+              type="button"
+              onClick={() => navigate("/restaurants")}
+              className="px-5 py-2.5 rounded-xl bg-[#FF5A00] text-white text-xs font-black cursor-pointer hover:bg-[#E04F00] transition-colors"
+            >
+              Voir tous les restaurants
+            </button>
+          </main>
+        </div>
+        <Footer />
+      </div>
+    );
+  }
+
+  const isClosed = restaurant.isOpen === false;
 
   return (
     <div className="min-h-screen bg-[#FAF8F5] flex flex-col justify-between">
@@ -202,20 +241,25 @@ export const RestaurantDetailPage: React.FC = () => {
         <main className="max-w-[1380px] mx-auto px-0 sm:px-6 pt-0 sm:pt-4 space-y-6 pb-20 md:pb-16">
           <div className="relative rounded-none sm:rounded-3xl overflow-hidden shadow-lg border-b sm:border border-[#0B1020]/8 bg-[#0B1020]">
             <div className="relative w-full h-64 sm:h-80 md:h-96 overflow-hidden">
-              <img
-                src={restaurant.cover}
-                alt=""
-                className="absolute inset-0 w-full h-full object-cover blur-xl scale-110 opacity-40 pointer-events-none"
-              />
-              <img
-                src={restaurant.cover}
-                alt={restaurant.name}
-                className="relative z-10 w-full h-full object-cover object-center"
-                onError={(e) => {
-                  (e.target as HTMLImageElement).src =
-                    "https://images.unsplash.com/photo-1555396273-367ea4eb4db5?auto=format&fit=crop&w=1200&q=80";
-                }}
-              />
+              {restaurant.cover && !coverFailed ? (
+                <>
+                  <img
+                    src={restaurant.cover}
+                    alt=""
+                    className="absolute inset-0 w-full h-full object-cover blur-xl scale-110 opacity-40 pointer-events-none"
+                  />
+                  <img
+                    src={restaurant.cover}
+                    alt={restaurant.name}
+                    className="relative z-10 w-full h-full object-cover object-center"
+                    onError={() => setCoverFailed(true)}
+                  />
+                </>
+              ) : (
+                <div className="relative z-10 w-full h-full bg-gradient-to-br from-[#1E293B] via-[#0F172A] to-[#FF5A00]/40 flex items-center justify-center">
+                  <Store className="w-16 h-16 text-white/20" />
+                </div>
+              )}
 
               <div className="absolute inset-x-0 top-0 h-24 bg-gradient-to-b from-black/70 via-black/30 to-transparent z-20 pointer-events-none" />
               <div className="absolute inset-x-0 bottom-0 h-36 bg-gradient-to-t from-black/90 via-black/50 to-transparent z-20 pointer-events-none" />
@@ -237,7 +281,12 @@ export const RestaurantDetailPage: React.FC = () => {
                   title="Favoris"
                   style={{ position: "static", transform: "none", boxShadow: "none" }}
                 >
-                  <Heart size={16} fill={isFav ? "#EF4444" : "none"} color={isFav ? "#EF4444" : "#94A3B8"} strokeWidth={2.2} />
+                  <Heart
+                    size={16}
+                    fill={isFav ? "#EF4444" : "none"}
+                    color={isFav ? "#EF4444" : "#94A3B8"}
+                    strokeWidth={2.2}
+                  />
                 </button>
               </div>
 
@@ -248,11 +297,18 @@ export const RestaurantDetailPage: React.FC = () => {
                     className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-white p-1.5 shadow-2xl border-2 border-white shrink-0 flex items-center justify-center overflow-hidden transition-transform hover:scale-105 cursor-pointer"
                     title="En savoir plus sur le restaurant"
                   >
-                    <img
-                      src={restaurant.logo}
-                      alt={restaurant.name}
-                      className="w-full h-full object-contain"
-                    />
+                    {restaurant.logo && !logoFailed ? (
+                      <img
+                        src={restaurant.logo}
+                        alt={restaurant.name}
+                        className="w-full h-full object-contain"
+                        onError={() => setLogoFailed(true)}
+                      />
+                    ) : (
+                      <span className="text-xl font-black text-[#FF5A00]">
+                        {restaurant.name.charAt(0).toUpperCase()}
+                      </span>
+                    )}
                   </div>
 
                   <div className="text-white pb-0.5 min-w-0 flex-1">
@@ -267,17 +323,34 @@ export const RestaurantDetailPage: React.FC = () => {
                       <ChevronRight className="w-4 h-4 sm:w-5 sm:h-5 text-white/90 drop-shadow-md shrink-0 group-hover:translate-x-1 transition-transform" />
                     </div>
 
-                    <div className="flex items-center gap-2 text-xs sm:text-sm font-bold text-white/95 drop-shadow-xs mt-1">
-                      <ThumbsUp className="w-3.5 h-3.5 fill-emerald-400 text-emerald-400 shrink-0" />
-                      <span className="font-black text-emerald-300">
-                        {satisfactionRate}%
-                      </span>
-                      <span className="text-white/80 font-normal text-[11px] sm:text-xs">
-                        ({verifiedReviewCount.toLocaleString()} avis)
-                      </span>
+                    <div className="flex items-center gap-2 text-xs sm:text-sm font-bold text-white/95 drop-shadow-xs mt-1 flex-wrap">
+                      {isClosed && (
+                        <>
+                          <span className="px-2 py-0.5 rounded-md bg-red-600 text-white text-[10px] font-black uppercase">
+                            Fermé
+                          </span>
+                          <span className="text-white/50">•</span>
+                        </>
+                      )}
+
+                      {verifiedReviewCount > 0 && satisfactionRate !== null ? (
+                        <>
+                          <ThumbsUp className="w-3.5 h-3.5 fill-emerald-400 text-emerald-400 shrink-0" />
+                          <span className="font-black text-emerald-300">{satisfactionRate}%</span>
+                          <span className="text-white/80 font-normal text-[11px] sm:text-xs">
+                            ({verifiedReviewCount.toLocaleString()} avis)
+                          </span>
+                        </>
+                      ) : (
+                        <span className="px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 text-[10px] font-black uppercase">
+                          Nouveau
+                        </span>
+                      )}
+
                       <span className="text-white/50">•</span>
                       <span className="text-white/90 font-medium truncate text-[11px] sm:text-xs">
-                        {restaurant.cuisine} • {restaurant.neighborhood}, Agadir
+                        {restaurant.cuisine}
+                        {restaurant.neighborhood ? ` • ${restaurant.neighborhood}, Agadir` : ""}
                       </span>
                     </div>
                   </div>
@@ -294,7 +367,9 @@ export const RestaurantDetailPage: React.FC = () => {
                   <div className="flex items-center gap-1.5 bg-black/60 backdrop-blur-md px-3.5 py-2 rounded-2xl border border-white/20 text-white shadow-lg">
                     <Bike className="w-4 h-4 text-[#FF5A00] shrink-0" />
                     <span className="text-xs font-black tracking-tight">
-                      {restaurant.deliveryFee === 0 ? "Livraison gratuite" : `${restaurant.deliveryFee} DH frais`}
+                      {restaurant.deliveryFee === 0
+                        ? "Livraison gratuite"
+                        : `${restaurant.deliveryFee} DH frais`}
                     </span>
                   </div>
 
@@ -333,7 +408,9 @@ export const RestaurantDetailPage: React.FC = () => {
                 <div className="flex items-center gap-1.5 bg-[#FAF8F5] px-3 py-1.5 rounded-xl border border-[#0B1020]/6 text-[#0F172A]">
                   <Bike className="w-4 h-4 text-[#FF5A00] shrink-0" />
                   <span className="text-xs sm:text-sm font-extrabold tracking-tight">
-                    {restaurant.deliveryFee === 0 ? "Livraison gratuite" : `${restaurant.deliveryFee} DH`}
+                    {restaurant.deliveryFee === 0
+                      ? "Livraison gratuite"
+                      : `${restaurant.deliveryFee} DH`}
                   </span>
                 </div>
 
@@ -421,9 +498,13 @@ export const RestaurantDetailPage: React.FC = () => {
                 >
                   <div className="flex items-center justify-between w-full">
                     <span>Tous les plats</span>
-                    <span className={`text-[11px] px-2 py-0.5 rounded-full font-black ${
-                      activeCategoryId === "all" ? "bg-[#FF5A00] text-white" : "bg-[#0B1020]/5 text-[#7A8194]"
-                    }`}>
+                    <span
+                      className={`text-[11px] px-2 py-0.5 rounded-full font-black ${
+                        activeCategoryId === "all"
+                          ? "bg-[#FF5A00] text-white"
+                          : "bg-[#0B1020]/5 text-[#7A8194]"
+                      }`}
+                    >
                       {allDishes.length}
                     </span>
                   </div>
@@ -456,7 +537,7 @@ export const RestaurantDetailPage: React.FC = () => {
 
                 {restaurant.categories.map((cat) => {
                   const active = activeCategoryId === cat.id;
-                   return (
+                  return (
                     <button
                       key={cat.id}
                       type="button"
@@ -479,88 +560,128 @@ export const RestaurantDetailPage: React.FC = () => {
                           {cat.dishes.length}
                         </span>
                       </div>
-                      
                     </button>
                   );
                 })}
               </div>
             </aside>
 
-            <div className={`lg:col-span-3 space-y-8 transition-opacity duration-200 ${isCategoryLoading ? "opacity-50 pointer-events-none" : "opacity-100"}`}>
-              {displayedCategories.map((category) => (
-                <section key={category.id} id={category.id} className="space-y-4 scroll-mt-24">
-                  <div className="flex flex-col pb-2.5 border-b border-[#0B1020]/8">
-                    <div className="flex items-center justify-between">
-                      <h2 className="text-xl font-black text-[#0B1020] flex items-center gap-2">
-                        <span>{category.name}</span>
-                        <span className="text-xs font-bold text-[#7A8194] bg-white px-2.5 py-0.5 rounded-full border border-[#0B1020]/10">
-                          {category.dishes.length}
-                        </span>
-                      </h2>
+            <div
+              className={`lg:col-span-3 space-y-8 transition-opacity duration-200 ${
+                isCategoryLoading ? "opacity-50 pointer-events-none" : "opacity-100"
+              }`}
+            >
+              {displayedCategories.length === 0 ? (
+                <div className="p-8 rounded-3xl bg-white border border-[#0B1020]/8 text-center space-y-2">
+                  <p className="text-sm font-black text-[#0B1020]">Aucun plat disponible</p>
+                  <p className="text-xs text-[#7A8194]">
+                    La carte de ce restaurant est en cours de mise à jour.
+                  </p>
+                </div>
+              ) : (
+                displayedCategories.map((category) => (
+                  <section key={category.id} id={category.id} className="space-y-4 scroll-mt-24">
+                    <div className="flex flex-col pb-2.5 border-b border-[#0B1020]/8">
+                      <div className="flex items-center justify-between">
+                        <h2 className="text-xl font-black text-[#0B1020] flex items-center gap-2">
+                          <span>{category.name}</span>
+                          <span className="text-xs font-bold text-[#7A8194] bg-white px-2.5 py-0.5 rounded-full border border-[#0B1020]/10">
+                            {category.dishes.length}
+                          </span>
+                        </h2>
+                      </div>
                     </div>
-                   
-                  </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    {category.dishes.map((dish) => (
-                      <div
-                        key={dish.id}
-                        onClick={() => handleDishClick(dish)}
-                        className="p-4 rounded-2xl bg-white border border-[#0B1020]/8 hover:border-[#FF5A00]/40 hover:shadow-md transition-all flex gap-4 cursor-pointer group"
-                      >
-                        <div className="flex-1 flex flex-col justify-between">
-                          <div>
-                            <div className="flex items-center gap-2">
-                              <h3 className="font-extrabold text-sm text-[#0B1020] group-hover:text-[#FF5A00] transition-colors">
-                                {dish.name}
-                              </h3>
-                              {dish.isPopular && (
-                                <span className="inline-flex items-center gap-0.5 text-[10px] font-black text-[#FF5A00] bg-[#FFF3EA] px-1.5 py-0.5 rounded">
-                                  <Sparkles className="w-2.5 h-2.5" />
-                                  <span>Populaire</span>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      {category.dishes.map((dish) => {
+                        const isSoldOut = dish.isAvailable === false;
+                        const hasPromo = Boolean(dish.promoPrice && dish.promoPrice > 0);
+                        return (
+                          <div
+                            key={dish.id}
+                            onClick={() => handleDishClick(dish)}
+                            className={`p-4 rounded-2xl bg-white border border-[#0B1020]/8 transition-all flex gap-4 group ${
+                              isSoldOut
+                                ? "opacity-60 cursor-not-allowed"
+                                : "hover:border-[#FF5A00]/40 hover:shadow-md cursor-pointer"
+                            }`}
+                          >
+                            <div className="flex-1 flex flex-col justify-between">
+                              <div>
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <h3 className="font-extrabold text-sm text-[#0B1020] group-hover:text-[#FF5A00] transition-colors">
+                                    {dish.name}
+                                  </h3>
+                                  {isSoldOut ? (
+                                    <span className="text-[10px] font-black text-red-600 bg-red-50 px-1.5 py-0.5 rounded">
+                                      Épuisé
+                                    </span>
+                                  ) : (
+                                    dish.isPopular && (
+                                      <span className="inline-flex items-center gap-0.5 text-[10px] font-black text-[#FF5A00] bg-[#FFF3EA] px-1.5 py-0.5 rounded">
+                                        <Sparkles className="w-2.5 h-2.5" />
+                                        <span>Populaire</span>
+                                      </span>
+                                    )
+                                  )}
+                                </div>
+                                <p className="text-xs text-[#7A8194] mt-1 line-clamp-2 leading-relaxed">
+                                  {dish.description ||
+                                    getDishFallbackDescription(dish.name, category.name)}
+                                </p>
+                              </div>
+
+                              <div className="flex items-center justify-between pt-3 mt-2">
+                                <div className="flex items-center gap-2">
+                                  <span className="text-sm font-black text-[#0B1020]">
+                                    {hasPromo ? dish.promoPrice : dish.price} MAD
+                                  </span>
+                                  {hasPromo && (
+                                    <span className="text-xs font-bold text-[#94A3B8] line-through">
+                                      {dish.price} MAD
+                                    </span>
+                                  )}
+                                </div>
+
+                                {!isSoldOut && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleDishClick(dish, e.currentTarget);
+                                    }}
+                                    className="w-8 h-8 rounded-xl bg-[#FFF3EA] text-[#FF5A00] hover:bg-[#FF5A00] hover:text-white flex items-center justify-center transition-colors shadow-2xs cursor-pointer"
+                                    title="Ajouter au panier"
+                                  >
+                                    <Plus className="w-4 h-4" />
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+
+                            <div className="w-24 h-24 rounded-xl overflow-hidden bg-[#FAF8F5] shrink-0 border border-[#0B1020]/5 flex items-center justify-center">
+                              {dish.image ? (
+                                <img
+                                  src={dish.image}
+                                  alt={dish.name}
+                                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                                  onError={(e) => {
+                                    (e.currentTarget as HTMLImageElement).style.display = "none";
+                                  }}
+                                />
+                              ) : (
+                                <span className="text-xl font-black text-[#FF5A00]/40">
+                                  {dish.name.charAt(0).toUpperCase()}
                                 </span>
                               )}
                             </div>
-                            <p className="text-xs text-[#7A8194] mt-1 line-clamp-2 leading-relaxed">
-                              {dish.description || getDishFallbackDescription(dish.name, category.name)}
-                            </p>
                           </div>
-
-                          <div className="flex items-center justify-between pt-3 mt-2">
-                            <span className="text-sm font-black text-[#0B1020]">
-                              {dish.price} MAD
-                            </span>
-
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleDishClick(dish, e.currentTarget);
-                              }}
-                              className="w-8 h-8 rounded-xl bg-[#FFF3EA] text-[#FF5A00] hover:bg-[#FF5A00] hover:text-white flex items-center justify-center transition-colors shadow-2xs cursor-pointer"
-                              title="Ajouter au panier"
-                            >
-                              <Plus className="w-4 h-4" />
-                            </button>
-                          </div>
-                        </div>
-
-                        <div className="w-24 h-24 rounded-xl overflow-hidden bg-[#FAF8F5] shrink-0 border border-[#0B1020]/5">
-                          <img
-                            src={dish.image}
-                            alt={dish.name}
-                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                            onError={(e) => {
-                              (e.target as HTMLImageElement).src =
-                                "https://images.unsplash.com/photo-1550547660-d9450f859349?auto=format&fit=crop&w=700&q=85";
-                            }}
-                          />
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </section>
-              ))}
+                        );
+                      })}
+                    </div>
+                  </section>
+                ))
+              )}
             </div>
           </div>
         </main>
@@ -584,18 +705,40 @@ export const RestaurantDetailPage: React.FC = () => {
 
             <div className="flex items-center gap-4">
               <div className="w-16 h-16 rounded-2xl bg-white p-1 border border-neutral-200 shadow-sm shrink-0 flex items-center justify-center">
-                <img src={restaurant.logo} alt={restaurant.name} className="w-full h-full object-contain" />
+                {restaurant.logo && !logoFailed ? (
+                  <img
+                    src={restaurant.logo}
+                    alt={restaurant.name}
+                    className="w-full h-full object-contain"
+                  />
+                ) : (
+                  <span className="text-xl font-black text-[#FF5A00]">
+                    {restaurant.name.charAt(0).toUpperCase()}
+                  </span>
+                )}
               </div>
 
               <div>
                 <h3 className="text-xl font-black text-[#0B1020]">{restaurant.name}</h3>
-                <p className="text-xs text-[#64748B] mt-0.5">{restaurant.cuisine} • {restaurant.neighborhood}, Agadir</p>
+                <p className="text-xs text-[#64748B] mt-0.5">
+                  {restaurant.cuisine}
+                  {restaurant.neighborhood ? ` • ${restaurant.neighborhood}, Agadir` : ""}
+                </p>
+                {restaurant.address && (
+                  <p className="text-[11px] text-[#7A8194] mt-0.5">{restaurant.address}</p>
+                )}
                 <div className="flex items-center gap-2 mt-2 text-xs font-bold text-[#0F172A]">
                   <Clock className="w-3.5 h-3.5 text-[#FF5A00]" />
-                  <span>{restaurant.avgPrepMinutes || 20}-{(restaurant.avgPrepMinutes || 20) + 15} min</span>
+                  <span>
+                    {restaurant.avgPrepMinutes || 20}-{(restaurant.avgPrepMinutes || 20) + 15} min
+                  </span>
                   <span>•</span>
                   <Bike className="w-3.5 h-3.5 text-[#FF5A00]" />
-                  <span>{restaurant.deliveryFee === 0 ? "Livraison gratuite" : `${restaurant.deliveryFee} DH`}</span>
+                  <span>
+                    {restaurant.deliveryFee === 0
+                      ? "Livraison gratuite"
+                      : `${restaurant.deliveryFee} DH`}
+                  </span>
                 </div>
               </div>
             </div>
@@ -603,7 +746,9 @@ export const RestaurantDetailPage: React.FC = () => {
             <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-950 flex items-start gap-3">
               <ShieldCheck className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
               <div>
-                <h4 className="text-xs font-black uppercase text-emerald-900">Avis 100% Vérifiés</h4>
+                <h4 className="text-xs font-black uppercase text-emerald-900">
+                  Avis 100% Vérifiés
+                </h4>
                 <p className="text-xs text-emerald-800 mt-1 leading-relaxed">
                   Seuls les clients ayant commandé et reçu leur repas peuvent noter cet établissement. Les faux avis sont bloqués automatiquement.
                 </p>
@@ -611,58 +756,46 @@ export const RestaurantDetailPage: React.FC = () => {
             </div>
 
             <div className="bg-[#FAF8F5] rounded-2xl p-4 border border-[#0B1020]/6 space-y-4">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-3">
-                  <span className="text-3xl font-black text-[#0B1020]">{restaurant.rating}</span>
-                  <div>
-                    <div className="flex items-center text-[#FF5A00]">
-                      <Star className="w-4 h-4 fill-[#FF5A00]" />
-                      <Star className="w-4 h-4 fill-[#FF5A00]" />
-                      <Star className="w-4 h-4 fill-[#FF5A00]" />
-                      <Star className="w-4 h-4 fill-[#FF5A00]" />
-                      <Star className="w-4 h-4 fill-[#FF5A00]" />
+              {verifiedReviewCount > 0 && satisfactionRate !== null ? (
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-3">
+                    <span className="text-3xl font-black text-[#0B1020]">
+                      {Number(restaurant.rating).toFixed(1)}
+                    </span>
+                    <div>
+                      <div className="flex items-center text-[#FF5A00]">
+                        {Array.from({ length: 5 }).map((_, idx) => (
+                          <Star
+                            key={idx}
+                            className={`w-4 h-4 ${
+                              idx < Math.round(Number(restaurant.rating))
+                                ? "fill-[#FF5A00]"
+                                : "text-neutral-300"
+                            }`}
+                          />
+                        ))}
+                      </div>
+                      <span className="text-xs text-[#7A8194] mt-0.5 block">
+                        {verifiedReviewCount} avis vérifié{verifiedReviewCount > 1 ? "s" : ""}
+                      </span>
                     </div>
-                    <span className="text-xs text-[#7A8194] mt-0.5 block">{verifiedReviewCount} avis vérifiés</span>
                   </div>
-                </div>
 
-                <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-[#0B1020]/10">
-                  <ThumbsUp className="w-4 h-4 text-emerald-600 fill-emerald-600" />
-                  <span className="text-sm font-black text-[#0B1020]">{satisfactionRate}%</span>
-                </div>
-              </div>
-
-              <div className="space-y-2 text-xs font-bold text-[#3B4256]">
-                <div>
-                  <div className="flex justify-between mb-1">
-                    <span>Qualité des repas</span>
-                    <span className="font-black text-[#0B1020]">97%</span>
-                  </div>
-                  <div className="w-full h-1.5 bg-[#0B1020]/10 rounded-full overflow-hidden">
-                    <div className="h-full bg-emerald-500 rounded-full w-[97%]" />
+                  <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-[#0B1020]/10">
+                    <ThumbsUp className="w-4 h-4 text-emerald-600 fill-emerald-600" />
+                    <span className="text-sm font-black text-[#0B1020]">{satisfactionRate}%</span>
                   </div>
                 </div>
-
-                <div>
-                  <div className="flex justify-between mb-1">
-                    <span>Rapidité de livraison</span>
-                    <span className="font-black text-[#0B1020]">94%</span>
+              ) : (
+                <div className="text-center py-2 space-y-1">
+                  <div className="text-sm font-black text-[#0B1020]">
+                    Nouvel établissement sur Foodi
                   </div>
-                  <div className="w-full h-1.5 bg-[#0B1020]/10 rounded-full overflow-hidden">
-                    <div className="h-full bg-emerald-500 rounded-full w-[94%]" />
-                  </div>
-                </div>
-
-                <div>
-                  <div className="flex justify-between mb-1">
-                    <span>Exactitude de la commande</span>
-                    <span className="font-black text-[#0B1020]">98%</span>
-                  </div>
-                  <div className="w-full h-1.5 bg-[#0B1020]/10 rounded-full overflow-hidden">
-                    <div className="h-full bg-emerald-500 rounded-full w-[98%]" />
+                  <div className="text-xs text-[#7A8194]">
+                    Aucun avis vérifié enregistré pour le moment.
                   </div>
                 </div>
-              </div>
+              )}
             </div>
 
             <button

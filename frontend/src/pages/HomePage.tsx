@@ -6,7 +6,6 @@ import {
   Clock,
   Bike,
   Heart,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Sparkles,
@@ -122,8 +121,7 @@ const SPECIAL_CATEGORIES = [
     slug: "free-delivery",
     image: "/images/cuisines/delivery.png",
     emoji: "🛵"
-  } 
-  
+  }
 ];
 
 const SECTION_INFOS: Record<string, SectionInfoModalData> = {
@@ -515,10 +513,7 @@ export const HomePage: React.FC = () => {
     return <Loader fullScreen message="Chargement des restaurants d'Agadir..." />;
   }
 
-  const isProfileSet =
-    !user.isLoggedIn ||
-    localStorage.getItem(`foodi_setprofile_${user.id}`) === "1" ||
-    localStorage.getItem("foodi_setprofile") === "1";
+  const isProfileSet = !user.isLoggedIn || Boolean(address?.street);
 
   return (
     <div className="home-root">
@@ -1018,10 +1013,11 @@ export const HomePage: React.FC = () => {
                     <Sparkles size={13} /> Avec Foodi
                   </span>
                   <h3 className="foodi-ad-title">
-                  Commandez plus vite avec Foodi
+                    Commandez plus vite avec Foodi
                   </h3>
                   <p className="foodi-ad-desc">
-                  Profitez du suivi en direct de votre commande, découvrez des offres exclusives et commandez vos repas préférés en quelques clics.                  </p>
+                    Profitez du suivi en direct de votre commande, découvrez des offres exclusives et commandez vos repas préférés en quelques clics.
+                  </p>
                 </div>
 
                 <div className="foodi-ad-image-container">

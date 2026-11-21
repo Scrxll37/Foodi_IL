@@ -7,12 +7,10 @@ import {
   LogOut,
   Bell,
   Mail,
-  Phone,
   ShieldCheck,
   Check,
   CheckCheck,
   ArrowRight,
-  ExternalLink,
   Sparkles,
   Sliders,
   ChevronRight,
@@ -29,11 +27,13 @@ export const DashboardPage: React.FC = () => {
   const navigate = useNavigate();
   const { user, logout, address, updateProfile, notifications, markNotificationRead } = useApp();
   const [pageLoading, setPageLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState<"profile" | "notifications" | "address" | "preferences">("profile");
+  const [activeTab, setActiveTab] = useState<
+    "profile" | "notifications" | "address" | "preferences"
+  >("profile");
 
-  const [name, setName] = useState(user.name || "Client Foodi");
-  const [email, setEmail] = useState(user.email || "client@foodi.ma");
-  const [phone, setPhone] = useState(user.phone || "+212 6 12 34 56 78");
+  const [name, setName] = useState(user.name || "");
+  const [email, setEmail] = useState(user.email || "");
+  const [phone, setPhone] = useState(user.phone || "");
 
   const [isEditingInfo, setIsEditingInfo] = useState(false);
   const [isEmailModalOpen, setIsEmailModalOpen] = useState(false);
@@ -53,9 +53,12 @@ export const DashboardPage: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    setName(user.name || "Client Foodi");
-    setEmail(user.email || "client@foodi.ma");
-    setPhone(user.phone || "+212 6 12 34 56 78");
+    setName(user.name || "");
+    setEmail(user.email || "");
+    setPhone(user.phone || "");
+    setNotifyTracking(user.notifyTracking ?? true);
+    setNotifyPromos(user.notifyPromos ?? false);
+    setNotifyEmail(user.notifyEmail ?? true);
   }, [user]);
 
   const handleLogout = () => {
@@ -68,8 +71,8 @@ export const DashboardPage: React.FC = () => {
 
     await updateProfile({
       id: user.id,
-      name,
-      phone
+      name: name.trim(),
+      phone: phone.trim()
     });
 
     setIsEditingInfo(false);
@@ -81,8 +84,8 @@ export const DashboardPage: React.FC = () => {
   };
 
   const handleCancelEdit = () => {
-    setName(user.name || "Client Foodi");
-    setPhone(user.phone || "+212 6 12 34 56 78");
+    setName(user.name || "");
+    setPhone(user.phone || "");
     setIsEditingInfo(false);
   };
 
@@ -96,10 +99,11 @@ export const DashboardPage: React.FC = () => {
     }, 4000);
   };
 
-  const handleSavePreferences = (e: React.FormEvent) => {
+  const handleSavePreferences = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    updateProfile({
+    await updateProfile({
+      id: user.id,
       notifyTracking,
       notifyPromos,
       notifyEmail
@@ -123,9 +127,11 @@ export const DashboardPage: React.FC = () => {
   }
 
   const unreadNotificationsCount = notifications.filter((n) => !n.isRead).length;
+  const displayName = user.name || "Client Foodi";
 
-  const userInitials = (user.name || "Client Foodi")
+  const userInitials = displayName
     .split(" ")
+    .filter(Boolean)
     .map((w) => w[0])
     .join("")
     .slice(0, 2)
@@ -139,19 +145,19 @@ export const DashboardPage: React.FC = () => {
         <div className="md:hidden bg-white rounded-3xl p-4 border border-[#0B1020]/8 shadow-xs flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-12 h-12 rounded-2xl bg-[#FFF3EA] text-[#FF5A00] flex items-center justify-center font-black text-sm shrink-0 border border-[#FF5A00]/15">
-              {userInitials}
+              {userInitials || "CF"}
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
                 <h1 className="text-sm font-black text-[#0B1020] truncate">
-                  {user.name || "Client Foodi"}
+                  {displayName}
                 </h1>
                 <span className="text-[9px] font-black uppercase text-[#12A150] bg-emerald-50 px-1.5 py-0.5 rounded shrink-0">
                   Agadir
                 </span>
               </div>
               <p className="text-[11px] text-[#7A8194] truncate">
-                {user.phone || "+212 6 12 34 56 78"}
+                {user.phone || user.email || "Téléphone non renseigné"}
               </p>
             </div>
           </div>
@@ -225,19 +231,19 @@ export const DashboardPage: React.FC = () => {
             <div className="bg-white rounded-3xl p-5 border border-[#0B1020]/8 shadow-xs space-y-4">
               <div className="flex items-center gap-3.5 pb-4 border-b border-[#0B1020]/8">
                 <div className="w-13 h-13 rounded-2xl bg-[#FFF3EA] text-[#FF5A00] flex items-center justify-center text-base font-black shrink-0 border border-[#FF5A00]/20 shadow-xs">
-                  {userInitials}
+                  {userInitials || "CF"}
                 </div>
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5">
                     <h2 className="text-base font-black text-[#0B1020] truncate">
-                      {user.name || "Client Foodi"}
+                      {displayName}
                     </h2>
                     <span className="text-[9px] font-black uppercase text-[#12A150] bg-emerald-50 px-1.5 py-0.5 rounded">
                       Agadir
                     </span>
                   </div>
                   <p className="text-xs text-[#7A8194] truncate mt-0.5">
-                    {user.phone || "+212 6 12 34 56 78"}
+                    {user.phone || user.email || "Téléphone non renseigné"}
                   </p>
                 </div>
               </div>
@@ -256,7 +262,38 @@ export const DashboardPage: React.FC = () => {
                     <User className="w-4 h-4 text-[#FF5A00]" />
                     <span>Mon Profil</span>
                   </div>
-                  <ChevronRight className={`w-3.5 h-3.5 ${activeTab === "profile" ? "text-white" : "text-[#7A8194]"}`} />
+                  <ChevronRight
+                    className={`w-3.5 h-3.5 ${
+                      activeTab === "profile" ? "text-white" : "text-[#7A8194]"
+                    }`}
+                  />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("notifications")}
+                  className={`w-full flex items-center justify-between p-3 rounded-2xl transition-all cursor-pointer ${
+                    activeTab === "notifications"
+                      ? "bg-[#0B1020] text-white shadow-md shadow-[#0B1020]/15"
+                      : "text-[#7A8194] hover:bg-[#FAF8F5] hover:text-[#0B1020]"
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5">
+                    <Bell className="w-4 h-4 text-[#FF5A00]" />
+                    <span>Notifications</span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {unreadNotificationsCount > 0 && (
+                      <span className="px-1.5 py-0.5 rounded-full bg-[#FF5A00] text-white text-[9px] font-black">
+                        {unreadNotificationsCount}
+                      </span>
+                    )}
+                    <ChevronRight
+                      className={`w-3.5 h-3.5 ${
+                        activeTab === "notifications" ? "text-white" : "text-[#7A8194]"
+                      }`}
+                    />
+                  </div>
                 </button>
 
                 <button
@@ -272,7 +309,11 @@ export const DashboardPage: React.FC = () => {
                     <MapPin className="w-4 h-4 text-[#FF5A00]" />
                     <span>Mon Adresse</span>
                   </div>
-                  <ChevronRight className={`w-3.5 h-3.5 ${activeTab === "address" ? "text-white" : "text-[#7A8194]"}`} />
+                  <ChevronRight
+                    className={`w-3.5 h-3.5 ${
+                      activeTab === "address" ? "text-white" : "text-[#7A8194]"
+                    }`}
+                  />
                 </button>
 
                 <button
@@ -288,7 +329,11 @@ export const DashboardPage: React.FC = () => {
                     <Sliders className="w-4 h-4 text-[#FF5A00]" />
                     <span>Préférences</span>
                   </div>
-                  <ChevronRight className={`w-3.5 h-3.5 ${activeTab === "preferences" ? "text-white" : "text-[#7A8194]"}`} />
+                  <ChevronRight
+                    className={`w-3.5 h-3.5 ${
+                      activeTab === "preferences" ? "text-white" : "text-[#7A8194]"
+                    }`}
+                  />
                 </button>
               </nav>
 
@@ -314,15 +359,22 @@ export const DashboardPage: React.FC = () => {
 
             {activeTab === "profile" && (
               <div className="space-y-5">
-                <form onSubmit={handleSaveInfo} className="bg-white rounded-3xl p-5 sm:p-6 border border-[#0B1020]/8 shadow-xs space-y-4">
+                <form
+                  onSubmit={handleSaveInfo}
+                  className="bg-white rounded-3xl p-5 sm:p-6 border border-[#0B1020]/8 shadow-xs space-y-4"
+                >
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#0B1020]/8">
                     <div className="flex items-center gap-2.5">
                       <div className="w-8 h-8 rounded-xl bg-[#FFF3EA] text-[#FF5A00] flex items-center justify-center">
                         <User className="w-4 h-4" />
                       </div>
                       <div>
-                        <h3 className="text-sm font-black text-[#0B1020]">Informations personnelles</h3>
-                        <p className="text-[11px] text-[#7A8194]">Nom et numéro de téléphone pour vos livraisons</p>
+                        <h3 className="text-sm font-black text-[#0B1020]">
+                          Informations personnelles
+                        </h3>
+                        <p className="text-[11px] text-[#7A8194]">
+                          Nom et numéro de téléphone pour vos livraisons
+                        </p>
                       </div>
                     </div>
 
@@ -357,7 +409,9 @@ export const DashboardPage: React.FC = () => {
                     </div>
 
                     <div className="space-y-1.5">
-                      <label className="font-extrabold text-[#0B1020] block">Numéro de téléphone</label>
+                      <label className="font-extrabold text-[#0B1020] block">
+                        Numéro de téléphone
+                      </label>
                       <input
                         type="tel"
                         value={phone}
@@ -401,8 +455,12 @@ export const DashboardPage: React.FC = () => {
                         <Mail className="w-4 h-4" />
                       </div>
                       <div>
-                        <h3 className="text-sm font-black text-[#0B1020]">Adresse e-mail du compte</h3>
-                        <p className="text-[11px] text-[#7A8194]">Validation par code de sécurité obligatoire</p>
+                        <h3 className="text-sm font-black text-[#0B1020]">
+                          Adresse e-mail du compte
+                        </h3>
+                        <p className="text-[11px] text-[#7A8194]">
+                          Validation par code de sécurité obligatoire
+                        </p>
                       </div>
                     </div>
 
@@ -423,25 +481,20 @@ export const DashboardPage: React.FC = () => {
                       </div>
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5">
-                          <p className="text-xs font-black text-[#0B1020] truncate">{email}</p>
-                          <span className="text-[9px] font-black uppercase text-[#12A150] bg-emerald-100/60 px-1.5 py-0.2 rounded shrink-0">
-                            Vérifié
-                          </span>
+                          <p className="text-xs font-black text-[#0B1020] truncate">
+                            {email || "Adresse e-mail non renseignée"}
+                          </p>
+                          {email && (
+                            <span className="text-[9px] font-black uppercase text-[#12A150] bg-emerald-100/60 px-1.5 py-0.2 rounded shrink-0">
+                              Vérifié
+                            </span>
+                          )}
                         </div>
                         <p className="text-[11px] text-[#7A8194] truncate">
                           Reçus de paiement et suivi de commande
                         </p>
                       </div>
                     </div>
-
-                    <button
-                      type="button"
-                      onClick={() => setIsEmailModalOpen(true)}
-                      className="text-xs font-extrabold text-[#FF5A00] hover:underline flex items-center gap-1 cursor-pointer self-start sm:self-auto shrink-0"
-                    >
-                      <span>Changer</span>
-                      <ArrowRight className="w-3 h-3" />
-                    </button>
                   </div>
                 </div>
 
@@ -452,7 +505,9 @@ export const DashboardPage: React.FC = () => {
                     </div>
                     <div>
                       <h4 className="font-black text-[#0B1020]">Compte client sécurisé</h4>
-                      <p className="text-[11px] text-[#7A8194]">Données protégées et livraisons assurées sur le Grand Agadir</p>
+                      <p className="text-[11px] text-[#7A8194]">
+                        Données protégées et livraisons assurées sur le Grand Agadir
+                      </p>
                     </div>
                   </div>
                 </div>
@@ -467,8 +522,12 @@ export const DashboardPage: React.FC = () => {
                       <Bell className="w-4 h-4" />
                     </div>
                     <div>
-                      <h3 className="text-sm font-black text-[#0B1020]">Centre de notifications</h3>
-                      <p className="text-[11px] text-[#7A8194]">Suivi des livraisons, alertes et promotions</p>
+                      <h3 className="text-sm font-black text-[#0B1020]">
+                        Centre de notifications
+                      </h3>
+                      <p className="text-[11px] text-[#7A8194]">
+                        Suivi des livraisons, alertes et promotions
+                      </p>
                     </div>
                   </div>
 
@@ -487,7 +546,9 @@ export const DashboardPage: React.FC = () => {
                 {notifications.length === 0 ? (
                   <div className="py-12 text-center space-y-2">
                     <Bell className="w-10 h-10 text-[#7A8194]/40 mx-auto" />
-                    <p className="text-xs font-bold text-[#7A8194]">Aucune notification pour le moment.</p>
+                    <p className="text-xs font-bold text-[#7A8194]">
+                      Aucune notification pour le moment.
+                    </p>
                   </div>
                 ) : (
                   <div className="space-y-2.5 divide-y divide-[#0B1020]/6">
@@ -496,7 +557,9 @@ export const DashboardPage: React.FC = () => {
                         key={n.id}
                         onClick={() => markNotificationRead(n.id)}
                         className={`pt-2.5 first:pt-0 p-3 rounded-2xl transition-colors cursor-pointer flex items-start gap-3 ${
-                          !n.isRead ? "bg-[#FFF3EA]/40 border border-[#FF5A00]/15" : "hover:bg-[#FAF8F5]"
+                          !n.isRead
+                            ? "bg-[#FFF3EA]/40 border border-[#FF5A00]/15"
+                            : "hover:bg-[#FAF8F5]"
                         }`}
                       >
                         <div
@@ -550,32 +613,42 @@ export const DashboardPage: React.FC = () => {
                         <MapPin className="w-4 h-4" />
                       </div>
                       <div>
-                        <h3 className="text-sm font-black text-[#0B1020]">Adresse de livraison principale</h3>
-                        <p className="text-[11px] text-[#7A8194]">Agadir et quartiers environnants</p>
+                        <h3 className="text-sm font-black text-[#0B1020]">
+                          Adresse de livraison principale
+                        </h3>
+                        <p className="text-[11px] text-[#7A8194]">
+                          Agadir et quartiers environnants
+                        </p>
                       </div>
                     </div>
-
-                    
                   </div>
 
                   <div className="bg-[#FAF8F5] p-4 rounded-2xl border border-[#0B1020]/6 space-y-2 text-xs">
                     <div className="flex items-baseline justify-between gap-2">
-                      <span className="text-[11px] uppercase font-bold text-[#7A8194]">Quartier</span>
+                      <span className="text-[11px] uppercase font-bold text-[#7A8194]">
+                        Quartier
+                      </span>
                       <span className="font-black text-sm text-[#0B1020]">
-                        {address?.neighborhood || "Talborjt, Agadir"}
+                        {address?.neighborhood || "Aucune adresse enregistrée"}
                       </span>
                     </div>
 
                     {address?.street && (
                       <div className="flex items-baseline justify-between gap-2 pt-1 border-t border-[#0B1020]/6">
-                        <span className="text-[11px] uppercase font-bold text-[#7A8194]">Rue</span>
+                        <span className="text-[11px] uppercase font-bold text-[#7A8194]">
+                          Rue
+                        </span>
                         <span className="font-bold text-[#0B1020]">{address.street}</span>
                       </div>
                     )}
 
-                    {(address?.buildingNameNumber || address?.floorNumber || address?.doorNumber) && (
+                    {(address?.buildingNameNumber ||
+                      address?.floorNumber ||
+                      address?.doorNumber) && (
                       <div className="flex items-baseline justify-between gap-2 pt-1 border-t border-[#0B1020]/6">
-                        <span className="text-[11px] uppercase font-bold text-[#7A8194]">Bâtiment & Étage</span>
+                        <span className="text-[11px] uppercase font-bold text-[#7A8194]">
+                          Bâtiment & Étage
+                        </span>
                         <span className="font-semibold text-[#0B1020]">
                           {address.buildingNameNumber ? `Bât. ${address.buildingNameNumber}` : ""}
                           {address.floorNumber ? ` • Étage ${address.floorNumber}` : ""}
@@ -599,9 +672,12 @@ export const DashboardPage: React.FC = () => {
 
                 <div className="bg-white rounded-3xl p-5 border border-[#0B1020]/8 shadow-xs flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
                   <div>
-                    <h4 className="font-black text-[#0B1020]">Changer de point de livraison ?</h4>
+                    <h4 className="font-black text-[#0B1020]">
+                      Changer de point de livraison ?
+                    </h4>
                     <p className="text-[11px] text-[#7A8194]">
-                      Vous pouvez déplacer le marqueur GPS ou sélectionner un nouveau quartier dans l'éditeur interactif.
+                      Vous pouvez déplacer le marqueur GPS ou sélectionner un nouveau quartier
+                      dans l'éditeur interactif.
                     </p>
                   </div>
                   <Link
@@ -623,16 +699,24 @@ export const DashboardPage: React.FC = () => {
                       <Sliders className="w-4 h-4" />
                     </div>
                     <div>
-                      <h3 className="text-sm font-black text-[#0B1020]">Préférences d'alertes</h3>
-                      <p className="text-[11px] text-[#7A8194]">Gérez les alertes SMS, Push et emails reçus</p>
+                      <h3 className="text-sm font-black text-[#0B1020]">
+                        Préférences d'alertes
+                      </h3>
+                      <p className="text-[11px] text-[#7A8194]">
+                        Gérez les alertes SMS, Push et emails reçus
+                      </p>
                     </div>
                   </div>
 
                   <div className="space-y-3 text-xs">
                     <label className="flex items-center justify-between p-3.5 rounded-2xl bg-[#FAF8F5] border border-[#0B1020]/6 cursor-pointer hover:bg-[#FAF8F5]/80 transition-colors">
                       <div className="space-y-0.5">
-                        <span className="font-black text-[#0B1020] block">Suivi en direct par SMS & Push</span>
-                        <span className="text-[11px] text-[#7A8194]">Notifications à chaque étape de préparation et livraison</span>
+                        <span className="font-black text-[#0B1020] block">
+                          Suivi en direct par SMS & Push
+                        </span>
+                        <span className="text-[11px] text-[#7A8194]">
+                          Notifications à chaque étape de préparation et livraison
+                        </span>
                       </div>
                       <input
                         type="checkbox"
@@ -644,8 +728,12 @@ export const DashboardPage: React.FC = () => {
 
                     <label className="flex items-center justify-between p-3.5 rounded-2xl bg-[#FAF8F5] border border-[#0B1020]/6 cursor-pointer hover:bg-[#FAF8F5]/80 transition-colors">
                       <div className="space-y-0.5">
-                        <span className="font-black text-[#0B1020] block">Promotions exclusives Agadir</span>
-                        <span className="text-[11px] text-[#7A8194]">Réductions partenaires et codes promos Foodi</span>
+                        <span className="font-black text-[#0B1020] block">
+                          Promotions exclusives Agadir
+                        </span>
+                        <span className="text-[11px] text-[#7A8194]">
+                          Réductions partenaires et codes promos Foodi
+                        </span>
                       </div>
                       <input
                         type="checkbox"
@@ -657,8 +745,12 @@ export const DashboardPage: React.FC = () => {
 
                     <label className="flex items-center justify-between p-3.5 rounded-2xl bg-[#FAF8F5] border border-[#0B1020]/6 cursor-pointer hover:bg-[#FAF8F5]/80 transition-colors">
                       <div className="space-y-0.5">
-                        <span className="font-black text-[#0B1020] block">Reçus de paiement par e-mail</span>
-                        <span className="text-[11px] text-[#7A8194]">Récapitulatifs détaillés de chaque commande terminée</span>
+                        <span className="font-black text-[#0B1020] block">
+                          Reçus de paiement par e-mail
+                        </span>
+                        <span className="text-[11px] text-[#7A8194]">
+                          Récapitulatifs détaillés de chaque commande terminée
+                        </span>
                       </div>
                       <input
                         type="checkbox"

@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { Mail, Phone, Lock, Eye, EyeOff, ArrowRight, AlertCircle, Bike, Loader2 } from "lucide-react";
+import { Mail, Phone, Lock, Eye, EyeOff, AlertCircle, Loader2, Info } from "lucide-react";
 import { useApp } from "../context/AppContext";
 import { AuthLayoutShell } from "../components/AuthLayoutShell";
 import { apiLogin } from "../services/api";
@@ -18,12 +18,14 @@ export const LoginPage: React.FC = () => {
   const [showPassword, setShowPassword] = useState(false);
   const [remember, setRemember] = useState(true);
   const [clientError, setClientError] = useState("");
+  const [forgotPasswordNotice, setForgotPasswordNotice] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSubmitting) return;
     setClientError("");
+    setForgotPasswordNotice(false);
 
     if (authMode === "email") {
       const cleanEmail = email.trim();
@@ -55,16 +57,13 @@ export const LoginPage: React.FC = () => {
     try {
       const res = await apiLogin({
         identifier,
-        password,
+        password
       });
 
       if (res.success && res.user) {
         login(res.user.email || identifier, {
-          id: res.user.id,
-          name: res.user.name,
-          email: res.user.email,
-          phone: res.user.phone,
-          role: res.user.role,
+          ...res.user,
+          remember
         });
 
         let dest = "/";
@@ -74,17 +73,6 @@ export const LoginPage: React.FC = () => {
           dest = "/driver";
         } else if (res.user.role === "restaurant") {
           dest = "/restaurant-dashboard";
-          if (res.restaurant) {
-            try {
-              localStorage.setItem("foodi_restaurant_session", JSON.stringify({
-                email: res.user.email,
-                restaurantId: res.restaurant.slug || res.restaurant.id,
-                restaurantName: res.restaurant.name,
-                managerName: res.user.name,
-              }));
-              localStorage.removeItem("foodi_cache_restaurants_all");
-            } catch {}
-          }
         } else {
           const isSpecialPartnerOrDriver =
             redirectPath.startsWith("/postuler-coursier") ||
@@ -92,16 +80,20 @@ export const LoginPage: React.FC = () => {
             redirectPath.startsWith("/apply-driver") ||
             redirectPath.startsWith("/apply-restaurant");
 
-          const userKey = `foodi_setprofile_${res.user.id}`;
-          const isProfileSet = localStorage.getItem(userKey) === "1" || localStorage.getItem("foodi_setprofile") === "1";
+          const hasSavedAddress = Boolean(
+            (res.user as any).address?.street || (res.user as any).hasAddress
+          );
 
-          if (!isProfileSet && !isSpecialPartnerOrDriver) {
+          if (!hasSavedAddress && !isSpecialPartnerOrDriver) {
             dest = "/myaddress?complete=1";
           } else {
             const isClientTarget =
               redirectPath &&
               !redirectPath.includes("admin") &&
-              (isSpecialPartnerOrDriver || (!redirectPath.includes("driver") && !redirectPath.includes("restaurant") && !redirectPath.includes("partner")));
+              (isSpecialPartnerOrDriver ||
+                (!redirectPath.includes("driver") &&
+                  !redirectPath.includes("restaurant") &&
+                  !redirectPath.includes("partner")));
 
             dest = isClientTarget ? redirectPath : "/";
           }
@@ -112,7 +104,9 @@ export const LoginPage: React.FC = () => {
         setClientError(res.message || "Identifiant ou mot de passe incorrect.");
       }
     } catch (err: any) {
-      setClientError(err?.message || "Erreur de connexion au serveur. Vérifiez vos identifiants.");
+      setClientError(
+        err?.message || "Erreur de connexion au serveur. Vérifiez vos identifiants."
+      );
     } finally {
       setIsSubmitting(false);
     }
@@ -124,7 +118,11 @@ export const LoginPage: React.FC = () => {
         {isSubmitting && (
           <div className="absolute inset-0 bg-white/92 backdrop-blur-xs rounded-3xl flex flex-col items-center justify-center gap-3 z-50 animate-in fade-in duration-200">
             <div className="w-14 h-14 rounded-2xl bg-[#FFF3EA] flex items-center justify-center shadow-lg border border-[#FF5A00]/20">
-              <img src="/images/logo.png" alt="Foodi" className="w-8 h-8 object-contain animate-bounce" />
+              <img
+                src="/images/logo.png"
+                alt="Foodi"
+                className="w-8 h-8 object-contain animate-bounce"
+              />
             </div>
             <div className="flex items-center gap-2 text-xs font-black text-[#FF5A00]">
               <Loader2 className="w-4 h-4 animate-spin" />
@@ -132,9 +130,14 @@ export const LoginPage: React.FC = () => {
             </div>
           </div>
         )}
+
         <div className="text-center">
           <Link to="/" className="inline-block mb-3">
-            <img src="/images/logohor.png" alt="Foodi" className="h-8 sm:h-9 mx-auto object-contain" />
+            <img
+              src="/images/logohor.png"
+              alt="Foodi"
+              className="h-8 sm:h-9 mx-auto object-contain"
+            />
           </Link>
           <h1 className="text-2xl sm:text-3xl font-black text-[#0B1020] tracking-tight">
             Bienvenue
@@ -182,6 +185,16 @@ export const LoginPage: React.FC = () => {
           </div>
         )}
 
+        {forgotPasswordNotice && (
+          <div className="p-3 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-semibold flex items-start gap-2.5 animate-in fade-in duration-150">
+            <Info className="w-4 h-4 shrink-0 text-amber-600 mt-0.5" />
+            <span>
+              Pour réinitialiser votre mot de passe, contactez le support Foodi Agadir avec
+              l'adresse email ou le numéro associé à votre compte.
+            </span>
+          </div>
+        )}
+
         <form onSubmit={handleSubmit} className="space-y-3.5">
           {authMode === "email" ? (
             <div className="relative">
@@ -211,7 +224,7 @@ export const LoginPage: React.FC = () => {
                   setPhone(e.target.value);
                   setClientError("");
                 }}
-                placeholder="+212 6 12 34 56 78"
+                placeholder="+212 6 XX XX XX XX"
                 className="w-full pl-10 pr-4 py-3 sm:py-3.5 rounded-2xl bg-[#F0F4F8] border border-transparent focus:border-[#FF5A00] focus:bg-white focus:ring-3 focus:ring-[#FF5A00]/15 text-xs sm:text-sm font-semibold text-[#0B1020] placeholder:text-[#7A8194]/70 outline-none transition-all"
               />
             </div>
@@ -251,9 +264,13 @@ export const LoginPage: React.FC = () => {
               <span className="text-xs font-semibold text-[#3B4256]">Se souvenir de moi</span>
             </label>
 
-            <span className="text-xs font-semibold text-[#7A8194] hover:text-[#FF5A00] transition-colors cursor-pointer">
+            <button
+              type="button"
+              onClick={() => setForgotPasswordNotice((prev) => !prev)}
+              className="text-xs font-semibold text-[#7A8194] hover:text-[#FF5A00] transition-colors cursor-pointer"
+            >
               Mot de passe oublié ?
-            </span>
+            </button>
           </div>
 
           <button
@@ -275,7 +292,11 @@ export const LoginPage: React.FC = () => {
         <div className="text-center text-xs text-[#7A8194] font-medium pt-1">
           Vous n'avez pas de compte ?{" "}
           <Link
-            to={redirectPath !== "/" ? `/register?redirect=${encodeURIComponent(redirectPath)}` : "/register"}
+            to={
+              redirectPath !== "/"
+                ? `/register?redirect=${encodeURIComponent(redirectPath)}`
+                : "/register"
+            }
             className="font-black text-[#FF5A00] hover:underline ml-1"
           >
             S'inscrire

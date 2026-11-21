@@ -1,51 +1,28 @@
 import React, { useState, useEffect } from "react";
 import { useNavigate, useLocation, Link } from "react-router-dom";
-import { 
-  Store, 
-  CheckCircle2, 
-  ArrowLeft, 
-  ArrowRight, 
-  AlertCircle, 
-  Send, 
-  Loader2, 
-  FileText, 
-  UploadCloud, 
-  Check, 
+import {
+  Store,
+  CheckCircle2,
+  ArrowLeft,
+  ArrowRight,
+  AlertCircle,
+  Send,
+  Loader2,
+  FileText,
+  UploadCloud,
+  Check,
   X,
   Image as ImageIcon
 } from "lucide-react";
 import { useApp } from "../context/AppContext";
 import { HomeHeader } from "../components/HomeHeader";
 import { Footer } from "../components/Footer";
-import { apiApplyRestaurant, checkApplicationStatus } from "../services/api";
-
-const AGADIR_NEIGHBORHOODS = [
-  "Centre Ville",
-  "Talborjt",
-  "Marina Agadir",
-  "Haut Founty",
-  "Founty Sonaba",
-  "Dakhla",
-  "Salam",
-  "Al Houda",
-  "Hay Mohammadi",
-  "Charaf",
-  "Bensergao",
-  "Anza",
-  "Tikiouine"
-];
-
-const CUISINES = [
-  "Marocain & Tajines",
-  "Burgers & Fast-Food",
-  "Pizzas & Italien",
-  "Tacos & Sandwiches",
-  "Asiatique & Sushi",
-  "Poissons & Fruits de mer",
-  "Café, Crêpes & Desserts",
-  "Grillades & Barbecue",
-  "Végétarien & Healthy"
-];
+import { Loader } from "../components/Loader";
+import {
+  apiApplyRestaurant,
+  checkApplicationStatus,
+  fetchHomeData
+} from "../services/api";
 
 export const RestaurantApplyPage: React.FC = () => {
   const navigate = useNavigate();
@@ -54,10 +31,13 @@ export const RestaurantApplyPage: React.FC = () => {
 
   const [currentStep, setCurrentStep] = useState<1 | 2 | 3>(1);
 
+  const [neighborhoodOptions, setNeighborhoodOptions] = useState<string[]>([]);
+  const [cuisineOptions, setCuisineOptions] = useState<string[]>([]);
+
   const [restaurantName, setRestaurantName] = useState("");
   const [address, setAddress] = useState("");
-  const [neighborhood, setNeighborhood] = useState(AGADIR_NEIGHBORHOODS[0]);
-  const [cuisine, setCuisine] = useState(CUISINES[0]);
+  const [neighborhood, setNeighborhood] = useState("");
+  const [cuisine, setCuisine] = useState("");
   const [phone, setPhone] = useState(user.phone || "");
   const [email, setEmail] = useState(user.email || "");
   const [description, setDescription] = useState("");
@@ -86,31 +66,64 @@ export const RestaurantApplyPage: React.FC = () => {
       return;
     }
 
-    if (user.id) {
-      checkApplicationStatus(user.id)
-        .then((res) => {
-          if (res.hasRestaurantApplication) {
-            setAlreadyApplied(true);
-            setExistingRestaurantStatus(res.restaurantStatus);
-            setExistingRestaurantData(res.restaurantData);
-          }
-        })
-        .finally(() => {
-          setCheckingExisting(false);
-        });
-    } else {
-      setCheckingExisting(false);
+    if (user.name && !managerName) setManagerName(user.name);
+    if (user.phone) {
+      if (!phone) setPhone(user.phone);
+      if (!managerPhone) setManagerPhone(user.phone);
     }
-  }, [user.isLoggedIn, user.id, navigate, location.pathname]);
+    if (user.email && !email) setEmail(user.email);
 
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>, setter: (val: string) => void) => {
+    let mounted = true;
+
+    Promise.all([
+      user.id ? checkApplicationStatus(user.id) : Promise.resolve(null),
+      fetchHomeData().catch(() => null)
+    ])
+      .then(([statusRes, homeData]) => {
+        if (!mounted) return;
+
+        if (statusRes?.hasRestaurantApplication) {
+          setAlreadyApplied(true);
+          setExistingRestaurantStatus(statusRes.restaurantStatus);
+          setExistingRestaurantData(statusRes.restaurantData);
+        }
+
+        const dbNeighborhoods = (homeData?.neighborhoods || [])
+          .map((n: any) => (typeof n === "string" ? n : n.name))
+          .filter(Boolean);
+        setNeighborhoodOptions(dbNeighborhoods);
+        if (dbNeighborhoods.length > 0) {
+          setNeighborhood((prev) => prev || dbNeighborhoods[0]);
+        }
+
+        const dbCuisines = (homeData?.categories || [])
+          .map((c: any) => (typeof c === "string" ? c : c.name))
+          .filter(Boolean);
+        setCuisineOptions(dbCuisines);
+        if (dbCuisines.length > 0) {
+          setCuisine((prev) => prev || dbCuisines[0]);
+        }
+      })
+      .finally(() => {
+        if (mounted) setCheckingExisting(false);
+      });
+
+    return () => {
+      mounted = false;
+    };
+  }, [user.isLoggedIn, user.id, user.name, user.phone, user.email, navigate, location.pathname]);
+
+  const handleFileUpload = (
+    e: React.ChangeEvent<HTMLInputElement>,
+    setter: (val: string) => void
+  ) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    const validMimes = ["image/png", "image/jpeg", "image/jpg"];
-    const validExtensions = /\.(png|jpe?g)$/i;
+    const validMimes = ["image/png", "image/jpeg", "image/jpg", "image/webp"];
+    const validExtensions = /\.(png|jpe?g|webp)$/i;
     if (!validMimes.includes(file.type) || !validExtensions.test(file.name)) {
-      setErrorMessage("Seules les photos au format PNG ou JPG/JPEG sont acceptées.");
+      setErrorMessage("Seules les photos au format PNG, JPG ou WEBP sont acceptées.");
       return;
     }
 
@@ -132,15 +145,23 @@ export const RestaurantApplyPage: React.FC = () => {
       setErrorMessage("Veuillez renseigner le nom de votre établissement.");
       return false;
     }
+    if (!cuisine.trim()) {
+      setErrorMessage("Veuillez sélectionner ou saisir le type de cuisine.");
+      return false;
+    }
+    if (!neighborhood.trim()) {
+      setErrorMessage("Veuillez sélectionner ou saisir le quartier.");
+      return false;
+    }
     if (!address.trim() || address.trim().length < 5) {
       setErrorMessage("Veuillez renseigner l'adresse complète du restaurant.");
       return false;
     }
-    if (!phone.trim() || phone.trim().length < 8) {
+    if (!phone.trim() || phone.replace(/\D/g, "").length < 8) {
       setErrorMessage("Veuillez renseigner un numéro de téléphone de contact valide.");
       return false;
     }
-    if (!email.trim() || !email.includes("@")) {
+    if (!email.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
       setErrorMessage("Veuillez renseigner une adresse email valide.");
       return false;
     }
@@ -153,7 +174,7 @@ export const RestaurantApplyPage: React.FC = () => {
       setErrorMessage("Veuillez renseigner le nom du gérant ou responsable.");
       return false;
     }
-    if (!managerPhone.trim() || managerPhone.trim().length < 8) {
+    if (!managerPhone.trim() || managerPhone.replace(/\D/g, "").length < 8) {
       setErrorMessage("Veuillez renseigner le numéro de portable du responsable.");
       return false;
     }
@@ -161,8 +182,9 @@ export const RestaurantApplyPage: React.FC = () => {
       setErrorMessage("Veuillez renseigner votre numéro de Registre du Commerce (RC).");
       return false;
     }
-    if (!iceNumber.trim() || iceNumber.trim().length < 6) {
-      setErrorMessage("Veuillez renseigner votre Identifiant Commun de l'Entreprise (ICE).");
+    const cleanIce = iceNumber.replace(/\s+/g, "");
+    if (!/^\d{15}$/.test(cleanIce)) {
+      setErrorMessage("Le numéro ICE doit comporter exactement 15 chiffres.");
       return false;
     }
     setErrorMessage("");
@@ -188,27 +210,25 @@ export const RestaurantApplyPage: React.FC = () => {
 
   const isAllFilled = Boolean(
     restaurantName.trim() &&
-    address.trim() &&
-    phone.trim() &&
-    email.trim() &&
-    managerName.trim() &&
-    managerPhone.trim() &&
-    rcNumber.trim() &&
-    iceNumber.trim() &&
-    logoPreview &&
-    facadePreview &&
-    menuPreview
+      cuisine.trim() &&
+      neighborhood.trim() &&
+      address.trim() &&
+      phone.trim() &&
+      email.trim() &&
+      managerName.trim() &&
+      managerPhone.trim() &&
+      rcNumber.trim() &&
+      iceNumber.trim() &&
+      logoPreview &&
+      facadePreview &&
+      menuPreview
   );
 
   const handleNext = () => {
-    if (currentStep === 1) {
-      if (validateStep1()) {
-        setCurrentStep(2);
-      }
-    } else if (currentStep === 2) {
-      if (validateStep2()) {
-        setCurrentStep(3);
-      }
+    if (currentStep === 1 && validateStep1()) {
+      setCurrentStep(2);
+    } else if (currentStep === 2 && validateStep2()) {
+      setCurrentStep(3);
     }
   };
 
@@ -245,14 +265,15 @@ export const RestaurantApplyPage: React.FC = () => {
         phone_number: (phone || managerPhone).trim(),
         email: email.trim(),
         address: address.trim(),
-        neighborhood,
-        cuisine,
+        neighborhood: neighborhood.trim(),
+        cuisine: cuisine.trim(),
         rc_number: rcNumber.trim(),
-        ice_number: iceNumber.trim(),
+        ice_number: iceNumber.replace(/\s+/g, ""),
         description: description.trim() || undefined,
         logo_path: logoPreview,
-        cover_image_path: facadePreview || menuPreview,
-      });
+        cover_image_path: facadePreview,
+        menu_image_path: menuPreview
+      } as any);
 
       if (res.success) {
         setIsSuccess(true);
@@ -267,9 +288,9 @@ export const RestaurantApplyPage: React.FC = () => {
   };
 
   const renderUploadBox = (
-    label: string, 
-    preview: string, 
-    onSet: (val: string) => void, 
+    label: string,
+    preview: string,
+    onSet: (val: string) => void,
     placeholder: string
   ) => {
     return (
@@ -278,9 +299,22 @@ export const RestaurantApplyPage: React.FC = () => {
         {preview ? (
           <div className="apply-upload-preview">
             <div style={{ display: "flex", alignItems: "center", gap: "10px", minWidth: 0 }}>
-              <img src={preview} alt="Aperçu" style={{ width: "54px", height: "54px", borderRadius: "12px", objectFit: "cover" }} />
+              <img
+                src={preview}
+                alt="Aperçu"
+                style={{ width: "54px", height: "54px", borderRadius: "12px", objectFit: "cover" }}
+              />
               <div style={{ minWidth: 0 }}>
-                <span style={{ fontSize: "12px", fontWeight: 800, color: "#0B1020", display: "flex", alignItems: "center", gap: "4px" }}>
+                <span
+                  style={{
+                    fontSize: "12px",
+                    fontWeight: 800,
+                    color: "#0B1020",
+                    display: "flex",
+                    alignItems: "center",
+                    gap: "4px"
+                  }}
+                >
                   <Check size={14} color="#10B981" /> Image prête
                 </span>
                 <span style={{ fontSize: "11px", color: "#7A8194" }}>Format validé</span>
@@ -289,7 +323,18 @@ export const RestaurantApplyPage: React.FC = () => {
             <button
               type="button"
               onClick={() => onSet("")}
-              style={{ width: "32px", height: "32px", borderRadius: "10px", background: "#FFFFFF", color: "#EF4444", border: "1px solid rgba(11,16,32,0.1)", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer" }}
+              style={{
+                width: "32px",
+                height: "32px",
+                borderRadius: "10px",
+                background: "#FFFFFF",
+                color: "#EF4444",
+                border: "1px solid rgba(11,16,32,0.1)",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                cursor: "pointer"
+              }}
               title="Supprimer"
             >
               <X size={15} />
@@ -301,10 +346,12 @@ export const RestaurantApplyPage: React.FC = () => {
             <span style={{ fontSize: "12px", fontWeight: 800, color: "#0B1020" }}>
               {placeholder}
             </span>
-            <span style={{ fontSize: "11px", color: "#7A8194", marginTop: "2px" }}>PNG, JPG ou JPEG (max 5 Mo)</span>
+            <span style={{ fontSize: "11px", color: "#7A8194", marginTop: "2px" }}>
+              PNG, JPG ou WEBP (max 5 Mo)
+            </span>
             <input
               type="file"
-              accept=".png,.jpg,.jpeg,image/png,image/jpeg"
+              accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp"
               style={{ display: "none" }}
               onChange={(e) => handleFileUpload(e, onSet)}
             />
@@ -313,6 +360,10 @@ export const RestaurantApplyPage: React.FC = () => {
       </div>
     );
   };
+
+  if (checkingExisting) {
+    return <Loader fullScreen message="Vérification de votre dossier partenaire..." />;
+  }
 
   return (
     <div className="apply-page-root">
@@ -333,9 +384,6 @@ export const RestaurantApplyPage: React.FC = () => {
               src="/images/banners/rest.png"
               alt="Partenariat restaurant Foodi"
               className="apply-banner-img"
-              onError={(e) => {
-                (e.target as HTMLImageElement).src = "/images/banners/rest.png";
-              }}
             />
             <div className="apply-banner-overlay" />
 
@@ -343,44 +391,62 @@ export const RestaurantApplyPage: React.FC = () => {
               <span className="apply-badge">
                 <Store size={13} /> Partenariat Agadir
               </span>
-              <h1 className="apply-banner-title">
-                Boostez vos ventes avec Foodi
-              </h1>
+              <h1 className="apply-banner-title">Boostez vos ventes avec Foodi</h1>
               <p className="apply-banner-subtitle">
                 Rejoignez le réseau des meilleurs restaurants d'Agadir. Visibilité maximale, gestion simplifiée de vos commandes et livreurs dédiés.
               </p>
             </div>
           </div>
 
-          <div className="apply-stepper-bar">
-            {[
-              { step: 1, title: "1. Établissement", icon: Store },
-              { step: 2, title: "2. Responsable & Légal", icon: FileText },
-              { step: 3, title: "3. Photos & Menu", icon: ImageIcon },
-            ].map((s) => {
-              const isActive = currentStep === s.step;
-              const isDone = currentStep > s.step;
-              return (
-                <div
-                  key={s.step}
-                  className={`apply-step-node ${isActive ? "active" : isDone ? "completed" : ""}`}
-                >
-                  <div className="apply-step-number">
-                    {isDone ? <Check size={14} /> : s.step}
+          {!alreadyApplied && !isSuccess && (
+            <div className="apply-stepper-bar">
+              {[
+                { step: 1, title: "1. Établissement", icon: Store },
+                { step: 2, title: "2. Responsable & Légal", icon: FileText },
+                { step: 3, title: "3. Photos & Menu", icon: ImageIcon }
+              ].map((s) => {
+                const isActive = currentStep === s.step;
+                const isDone = currentStep > s.step;
+                return (
+                  <div
+                    key={s.step}
+                    className={`apply-step-node ${isActive ? "active" : isDone ? "completed" : ""}`}
+                  >
+                    <div className="apply-step-number">
+                      {isDone ? <Check size={14} /> : s.step}
+                    </div>
+                    <span
+                      style={{
+                        whiteSpace: "nowrap",
+                        overflow: "hidden",
+                        textOverflow: "ellipsis"
+                      }}
+                    >
+                      {s.title}
+                    </span>
                   </div>
-                  <span style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{s.title}</span>
-                </div>
-              );
-            })}
-          </div>
+                );
+              })}
+            </div>
+          )}
 
           {alreadyApplied ? (
             <div className="apply-success-box">
               <div
                 className="apply-success-icon"
                 style={{
-                  backgroundColor: existingRestaurantStatus === "approved" ? "#ECFDF5" : existingRestaurantStatus === "rejected" ? "#FEF2F2" : "#FFF3EA",
-                  color: existingRestaurantStatus === "approved" ? "#10B981" : existingRestaurantStatus === "rejected" ? "#EF4444" : "#FF5A00"
+                  backgroundColor:
+                    existingRestaurantStatus === "approved"
+                      ? "#ECFDF5"
+                      : existingRestaurantStatus === "rejected"
+                      ? "#FEF2F2"
+                      : "#FFF3EA",
+                  color:
+                    existingRestaurantStatus === "approved"
+                      ? "#10B981"
+                      : existingRestaurantStatus === "rejected"
+                      ? "#EF4444"
+                      : "#FF5A00"
                 }}
               >
                 <CheckCircle2 size={40} />
@@ -393,14 +459,30 @@ export const RestaurantApplyPage: React.FC = () => {
                   display: "inline-flex",
                   alignItems: "center",
                   gap: "6px",
-                  backgroundColor: existingRestaurantStatus === "approved" ? "#ECFDF5" : existingRestaurantStatus === "rejected" ? "#FEF2F2" : "#FFF3EA",
-                  color: existingRestaurantStatus === "approved" ? "#059669" : existingRestaurantStatus === "rejected" ? "#DC2626" : "#D97706",
+                  backgroundColor:
+                    existingRestaurantStatus === "approved"
+                      ? "#ECFDF5"
+                      : existingRestaurantStatus === "rejected"
+                      ? "#FEF2F2"
+                      : "#FFF3EA",
+                  color:
+                    existingRestaurantStatus === "approved"
+                      ? "#059669"
+                      : existingRestaurantStatus === "rejected"
+                      ? "#DC2626"
+                      : "#D97706",
                   padding: "6px 14px",
                   borderRadius: "9999px",
                   fontSize: "12px",
                   fontWeight: 800,
                   marginBottom: "16px",
-                  border: `1px solid ${existingRestaurantStatus === "approved" ? "#A7F3D0" : existingRestaurantStatus === "rejected" ? "#FECACA" : "#FED7AA"}`
+                  border: `1px solid ${
+                    existingRestaurantStatus === "approved"
+                      ? "#A7F3D0"
+                      : existingRestaurantStatus === "rejected"
+                      ? "#FECACA"
+                      : "#FED7AA"
+                  }`
                 }}
               >
                 <span>
@@ -411,15 +493,33 @@ export const RestaurantApplyPage: React.FC = () => {
                     : "Statut : En cours d'examen par l'administration"}
                 </span>
               </div>
-              <p style={{ fontSize: "13px", color: "#7A8194", maxWidth: "520px", margin: "0 auto 24px auto", lineHeight: 1.6 }}>
-                Une seule demande de restaurant par compte est autorisée (même en cas de refus). Votre dossier {existingRestaurantData?.name ? <>pour <strong style={{ color: "#0B1020" }}>{existingRestaurantData.name}</strong></> : null} a déjà été enregistré pour ce profil.
+              <p
+                style={{
+                  fontSize: "13px",
+                  color: "#7A8194",
+                  maxWidth: "520px",
+                  margin: "0 auto 24px auto",
+                  lineHeight: 1.6
+                }}
+              >
+                Une seule demande de restaurant par compte est autorisée. Votre dossier{" "}
+                {existingRestaurantData?.name ? (
+                  <>
+                    pour <strong style={{ color: "#0B1020" }}>{existingRestaurantData.name}</strong>
+                  </>
+                ) : null}{" "}
+                a déjà été enregistré pour ce profil.
               </p>
               <div style={{ display: "flex", gap: "12px", justifyContent: "center" }}>
                 <Link to="/" className="apply-btn-submit" style={{ textDecoration: "none" }}>
                   Retour à l'accueil
                 </Link>
                 {existingRestaurantStatus === "approved" && (
-                  <Link to="/restaurant-dashboard" className="apply-btn-prev" style={{ textDecoration: "none" }}>
+                  <Link
+                    to="/restaurant-dashboard"
+                    className="apply-btn-prev"
+                    style={{ textDecoration: "none" }}
+                  >
                     Espace restaurant
                   </Link>
                 )}
@@ -433,17 +533,45 @@ export const RestaurantApplyPage: React.FC = () => {
               <h2 style={{ fontSize: "24px", fontWeight: 900, color: "#0B1020", margin: "0 0 8px 0" }}>
                 Dossier en cours d'examen
               </h2>
-              <div style={{ display: "inline-flex", alignItems: "center", gap: "6px", backgroundColor: "#FFF3EA", color: "#FF5A00", padding: "6px 14px", borderRadius: "9999px", fontSize: "12px", fontWeight: 800, marginBottom: "16px" }}>
+              <div
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "6px",
+                  backgroundColor: "#FFF3EA",
+                  color: "#FF5A00",
+                  padding: "6px 14px",
+                  borderRadius: "9999px",
+                  fontSize: "12px",
+                  fontWeight: 800,
+                  marginBottom: "16px"
+                }}
+              >
                 <span>Statut : En attente d'approbation administrateur</span>
               </div>
-              <p style={{ fontSize: "13px", color: "#7A8194", maxWidth: "520px", margin: "0 auto 24px auto", lineHeight: 1.6 }}>
-                Merci <strong style={{ color: "#0B1020" }}>{managerName}</strong>. Votre dossier pour <strong style={{ color: "#0B1020" }}>{restaurantName}</strong> a été transmis à l'administration. Votre établissement ne sera visible sur la plateforme qu'après validation officielle. Dès acceptation, lors de votre prochaine connexion, vous serez automatiquement redirigé vers votre espace restaurant.
+              <p
+                style={{
+                  fontSize: "13px",
+                  color: "#7A8194",
+                  maxWidth: "520px",
+                  margin: "0 auto 24px auto",
+                  lineHeight: 1.6
+                }}
+              >
+                Merci <strong style={{ color: "#0B1020" }}>{managerName}</strong>. Votre dossier
+                pour <strong style={{ color: "#0B1020" }}>{restaurantName}</strong> a été transmis à
+                l'administration. Votre établissement ne sera visible sur la plateforme qu'après
+                validation officielle.
               </p>
               <div style={{ display: "flex", gap: "12px", justifyContent: "center" }}>
                 <Link to="/" className="apply-btn-submit" style={{ textDecoration: "none" }}>
                   Retour à l'accueil
                 </Link>
-                <Link to="/restaurants" className="apply-btn-prev" style={{ textDecoration: "none" }}>
+                <Link
+                  to="/restaurants"
+                  className="apply-btn-prev"
+                  style={{ textDecoration: "none" }}
+                >
                   Explorer les restaurants
                 </Link>
               </div>
@@ -476,7 +604,7 @@ export const RestaurantApplyPage: React.FC = () => {
                         type="text"
                         value={restaurantName}
                         onChange={(e) => setRestaurantName(e.target.value)}
-                        placeholder="Ex: Le Grill d'Or, Pizza Roma..."
+                        placeholder="Nom de votre restaurant"
                         required
                         className="apply-input"
                       />
@@ -484,28 +612,54 @@ export const RestaurantApplyPage: React.FC = () => {
 
                     <div className="apply-form-group">
                       <label className="apply-label">Type de cuisine principale *</label>
-                      <select
-                        value={cuisine}
-                        onChange={(e) => setCuisine(e.target.value)}
-                        className="apply-select"
-                      >
-                        {CUISINES.map((c) => (
-                          <option key={c} value={c}>{c}</option>
-                        ))}
-                      </select>
+                      {cuisineOptions.length > 0 ? (
+                        <select
+                          value={cuisine}
+                          onChange={(e) => setCuisine(e.target.value)}
+                          className="apply-select"
+                        >
+                          {cuisineOptions.map((c) => (
+                            <option key={c} value={c}>
+                              {c}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <input
+                          type="text"
+                          value={cuisine}
+                          onChange={(e) => setCuisine(e.target.value)}
+                          placeholder="Spécialité culinaire"
+                          required
+                          className="apply-input"
+                        />
+                      )}
                     </div>
 
                     <div className="apply-form-group">
                       <label className="apply-label">Quartier à Agadir *</label>
-                      <select
-                        value={neighborhood}
-                        onChange={(e) => setNeighborhood(e.target.value)}
-                        className="apply-select"
-                      >
-                        {AGADIR_NEIGHBORHOODS.map((n) => (
-                          <option key={n} value={n}>{n}</option>
-                        ))}
-                      </select>
+                      {neighborhoodOptions.length > 0 ? (
+                        <select
+                          value={neighborhood}
+                          onChange={(e) => setNeighborhood(e.target.value)}
+                          className="apply-select"
+                        >
+                          {neighborhoodOptions.map((n) => (
+                            <option key={n} value={n}>
+                              {n}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <input
+                          type="text"
+                          value={neighborhood}
+                          onChange={(e) => setNeighborhood(e.target.value)}
+                          placeholder="Quartier"
+                          required
+                          className="apply-input"
+                        />
+                      )}
                     </div>
 
                     <div className="apply-form-group">
@@ -514,7 +668,7 @@ export const RestaurantApplyPage: React.FC = () => {
                         type="text"
                         value={address}
                         onChange={(e) => setAddress(e.target.value)}
-                        placeholder="Ex: 45 Avenue Hassan II, Talborjt"
+                        placeholder="Numéro, rue, avenue..."
                         required
                         className="apply-input"
                       />
@@ -526,7 +680,7 @@ export const RestaurantApplyPage: React.FC = () => {
                         type="tel"
                         value={phone}
                         onChange={(e) => setPhone(e.target.value)}
-                        placeholder="Ex: 05 28 84 00 00"
+                        placeholder="+212 5 XX XX XX XX"
                         required
                         className="apply-input"
                       />
@@ -538,7 +692,7 @@ export const RestaurantApplyPage: React.FC = () => {
                         type="email"
                         value={email}
                         onChange={(e) => setEmail(e.target.value)}
-                        placeholder="Ex: contact@restaurant.ma"
+                        placeholder="contact@votre-restaurant.ma"
                         required
                         className="apply-input"
                       />
@@ -578,7 +732,7 @@ export const RestaurantApplyPage: React.FC = () => {
                         type="text"
                         value={managerName}
                         onChange={(e) => setManagerName(e.target.value)}
-                        placeholder="Ex: Mehdi Alaoui"
+                        placeholder="Nom et prénom du gérant"
                         required
                         className="apply-input"
                       />
@@ -590,7 +744,7 @@ export const RestaurantApplyPage: React.FC = () => {
                         type="tel"
                         value={managerPhone}
                         onChange={(e) => setManagerPhone(e.target.value)}
-                        placeholder="Ex: 06 12 34 56 78"
+                        placeholder="+212 6 XX XX XX XX"
                         required
                         className="apply-input"
                       />
@@ -602,7 +756,7 @@ export const RestaurantApplyPage: React.FC = () => {
                         type="text"
                         value={rcNumber}
                         onChange={(e) => setRcNumber(e.target.value)}
-                        placeholder="Ex: RC-AGADIR-87654"
+                        placeholder="Numéro RC"
                         required
                         className="apply-input"
                       />
@@ -612,9 +766,11 @@ export const RestaurantApplyPage: React.FC = () => {
                       <label className="apply-label">Numéro ICE (15 chiffres) *</label>
                       <input
                         type="text"
+                        inputMode="numeric"
+                        maxLength={15}
                         value={iceNumber}
-                        onChange={(e) => setIceNumber(e.target.value)}
-                        placeholder="Ex: 001234567890123"
+                        onChange={(e) => setIceNumber(e.target.value.replace(/\D/g, ""))}
+                        placeholder="15 chiffres"
                         required
                         className="apply-input"
                       />
@@ -662,11 +818,7 @@ export const RestaurantApplyPage: React.FC = () => {
 
               <div className="apply-nav-bar">
                 {currentStep > 1 ? (
-                  <button
-                    type="button"
-                    onClick={handlePrev}
-                    className="apply-btn-prev"
-                  >
+                  <button type="button" onClick={handlePrev} className="apply-btn-prev">
                     <ArrowLeft size={15} />
                     <span>Précédent</span>
                   </button>
@@ -675,11 +827,7 @@ export const RestaurantApplyPage: React.FC = () => {
                 )}
 
                 {currentStep < 3 ? (
-                  <button
-                    type="button"
-                    onClick={handleNext}
-                    className="apply-btn-next"
-                  >
+                  <button type="button" onClick={handleNext} className="apply-btn-next">
                     <span>Étape suivante</span>
                     <ArrowRight size={15} />
                   </button>
@@ -688,7 +836,10 @@ export const RestaurantApplyPage: React.FC = () => {
                     type="submit"
                     disabled={isSubmitting || !isAllFilled}
                     className="apply-btn-submit"
-                    style={{ opacity: isAllFilled ? 1 : 0.65, cursor: isAllFilled ? "pointer" : "not-allowed" }}
+                    style={{
+                      opacity: isAllFilled ? 1 : 0.65,
+                      cursor: isAllFilled ? "pointer" : "not-allowed"
+                    }}
                   >
                     {isSubmitting ? (
                       <>

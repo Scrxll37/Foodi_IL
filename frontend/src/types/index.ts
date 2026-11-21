@@ -47,6 +47,9 @@ export interface RestaurantBranch {
   phone?: string;
   logo?: string;
   isOpen?: boolean;
+  /** Optional branch-specific manager email or ID for multi-branch isolation */
+  managerEmail?: string;
+  managerId?: string | number;
 }
 
 export interface Restaurant {
@@ -113,6 +116,8 @@ export interface UserProfile {
   email: string;
   isLoggedIn: boolean;
   role?: "client" | "driver" | "restaurant" | "admin";
+  /** Assigned branch ID when logged in as a specific branch account */
+  branchId?: string;
   notifyTracking?: boolean;
   notifyPromos?: boolean;
   notifyEmail?: boolean;
@@ -130,10 +135,13 @@ export interface FoodiNotification {
 }
 
 export type OrderStatus =
+  | "pending"
   | "pending_confirmation"
   | "accepted"
+  | "confirmed"
   | "preparing"
   | "in_prep"
+  | "ready_for_pickup"
   | "searching_driver"
   | "heading_to_restaurant"
   | "in_delivery"

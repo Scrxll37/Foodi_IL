@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -12,19 +13,21 @@ class NotificationController extends Controller
 {
     public function index(Request $request): JsonResponse
     {
-        $userId = $request->query('user_id') ?? $request->header('X-User-Id');
+        $userId = $this->resolveUserId($request);
 
-        $query = DB::table('notifications')->latest('created_at');
+        if (!$userId) {
+            return response()->json([]);
+        }
 
-        if ($userId) {
-            $query->where(function ($q) use ($userId) {
+        $records = DB::table('notifications')
+            ->where(function ($q) use ($userId) {
                 $q->where('notifiable_id', $userId)
                   ->orWhereNull('notifiable_id')
                   ->orWhere('notifiable_id', 0);
-            });
-        }
-
-        $records = $query->take(30)->get();
+            })
+            ->latest('created_at')
+            ->take(30)
+            ->get();
 
         if ($records->isEmpty()) {
             $newId = (string) Str::uuid();
@@ -32,10 +35,10 @@ class NotificationController extends Controller
                 'id' => $newId,
                 'type' => 'App\Notifications\WelcomeNotification',
                 'notifiable_type' => 'App\Models\User',
-                'notifiable_id' => $userId ?? 9,
+                'notifiable_id' => $userId,
                 'data' => json_encode([
                     'title' => 'Bienvenue sur Foodi !',
-                    'message' => 'Découvrez les meilleures enseignes d\'Agadir livrées chez vous en quelques clics.',
+                    'message' => "Découvrez les meilleures enseignes d'Agadir livrées chez vous en quelques clics.",
                     'type' => 'system',
                 ]),
                 'read_at' => null,
@@ -48,7 +51,7 @@ class NotificationController extends Controller
 
         $notifications = $records->map(function ($row) {
             $data = json_decode($row->data, true) ?: [];
-            $createdAt = \Carbon\Carbon::parse($row->created_at);
+            $createdAt = Carbon::parse($row->created_at)->locale('fr');
 
             return [
                 'id' => (string) $row->id,
@@ -68,16 +71,32 @@ class NotificationController extends Controller
     {
         $id = $request->input('id');
         $all = (bool) $request->input('all', false);
-        $userId = $request->input('user_id') ?? $request->header('X-User-Id');
+        $userId = $this->resolveUserId($request);
 
         if ($all) {
-            $q = DB::table('notifications');
-            if ($userId) {
-                $q->where('notifiable_id', $userId);
+            if (!$userId) {
+                return response()->json(['success' => false, 'message' => 'Utilisateur non identifié'], 401);
             }
-            $q->whereNull('read_at')->update(['read_at' => now()]);
+
+            DB::table('notifications')
+                ->where(function ($q) use ($userId) {
+                    $q->where('notifiable_id', $userId)
+                      ->orWhereNull('notifiable_id')
+                      ->orWhere('notifiable_id', 0);
+                })
+                ->whereNull('read_at')
+                ->update(['read_at' => now()]);
         } elseif ($id) {
-            DB::table('notifications')->where('id', $id)->update(['read_at' => now()]);
+            DB::table('notifications')
+                ->where('id', $id)
+                ->when($userId, function ($q) use ($userId) {
+                    $q->where(function ($sub) use ($userId) {
+                        $sub->where('notifiable_id', $userId)
+                            ->orWhereNull('notifiable_id')
+                            ->orWhere('notifiable_id', 0);
+                    });
+                })
+                ->update(['read_at' => now()]);
         }
 
         return response()->json(['success' => true, 'message' => 'Notification marquée comme lue']);
@@ -88,7 +107,11 @@ class NotificationController extends Controller
         $title = $request->input('title', 'Alerte Foodi');
         $message = $request->input('message', '');
         $type = $request->input('type', 'system');
-        $userId = $request->input('user_id') ?? $request->header('X-User-Id') ?? 9;
+        $userId = $this->resolveUserId($request);
+
+        if (!$userId) {
+            return response()->json(['success' => false, 'message' => 'user_id requis'], 422);
+        }
 
         $id = (string) Str::uuid();
 
@@ -113,10 +136,35 @@ class NotificationController extends Controller
                 'id' => $id,
                 'title' => $title,
                 'message' => $message,
-                'time' => 'À l\'instant',
+                'time' => "À l'instant",
                 'isRead' => false,
                 'type' => $type,
             ],
         ], 201);
+    }
+
+    private function resolveUserId(Request $request): ?int
+    {
+        if ($request->user()?->id) {
+            return (int) $request->user()->id;
+        }
+
+        $id = $request->input('user_id')
+            ?? $request->query('user_id')
+            ?? $request->header('X-User-Id');
+
+        if (!empty($id) && is_numeric($id)) {
+            return (int) $id;
+        }
+
+        $rawCookie = $request->cookie('foodi_session');
+        if ($rawCookie) {
+            $decoded = json_decode(urldecode($rawCookie), true);
+            if (!empty($decoded['id']) && is_numeric($decoded['id'])) {
+                return (int) $decoded['id'];
+            }
+        }
+
+        return null;
     }
 }
