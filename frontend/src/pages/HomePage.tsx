@@ -5,7 +5,6 @@ import {
   Star,
   Clock,
   Bike,
-  Heart,
   ChevronLeft,
   ChevronRight,
   Sparkles,
@@ -19,6 +18,7 @@ import { SearchOverlay } from "../components/SearchOverlay";
 import { MobileBottomNav } from "../components/MobileBottomNav";
 import { Footer } from "../components/Footer";
 import { Loader } from "../components/Loader";
+import { RestaurantCard, getRealRating } from "../components/RestaurantCard";
 import { useApp } from "../context/AppContext";
 import { getNearestBranchInfo } from "../utils/delivery";
 import {
@@ -28,7 +28,7 @@ import {
   getStoredCuisines,
   fetchBudgetMeals,
   getStoredBudgetMeals,
-  BudgetMeal,
+  BudgetMeal
 } from "../services/api";
 import { Restaurant, CuisineType } from "../types";
 
@@ -59,7 +59,8 @@ const HERO_ADS: HeroAd[] = [
   {
     id: 1,
     title: "McDonald's Agadir",
-    tagline: "Vos menus Best Of, burgers signatures et frites croustillantes livrés chauds chez vous.",
+    tagline:
+      "Vos menus Best Of, burgers signatures et frites croustillantes livrés chauds chez vous.",
     restaurantName: "McDonald's",
     restaurantSlug: "mcdonalds",
     image: "/images/banners/mce.png",
@@ -73,7 +74,8 @@ const HERO_ADS: HeroAd[] = [
   {
     id: 2,
     title: "Pizza Hut • Livraison Offerte",
-    tagline: "Frais de livraison 100% offerts sur toutes vos pizzas Pan et Cheezy Crust fondantes.",
+    tagline:
+      "Frais de livraison 100% offerts sur toutes vos pizzas Pan et Cheezy Crust fondantes.",
     restaurantName: "Pizza Hut",
     restaurantSlug: "pizzahut",
     image: "/images/banners/1791902911_pizzahut.jpg",
@@ -129,61 +131,126 @@ const SECTION_INFOS: Record<string, SectionInfoModalData> = {
     title: "Livraison Rapide",
     badge: "Moins de 20 min",
     subtitle: "Comment fonctionne la livraison rapide ?",
-    description: "Sélection d'établissements préparant vos commandes en express avec départ direct des coursiers.",
+    description:
+      "Sélection d'établissements préparant vos commandes en express avec départ direct des coursiers.",
     highlights: [
-      { icon: "⚡", title: "Priorité préparation", desc: "Votre commande est cuisinée et emballée en priorité par le restaurant." },
-      { icon: "🛵", title: "Attribution immédiate", desc: "Un coursier partenaire à proximité est affecté dès validation." },
-      { icon: "📍", title: "Proximité garantie", desc: "Enseignes idéalement situées autour de votre adresse à Agadir." }
+      {
+        icon: "⚡",
+        title: "Priorité préparation",
+        desc: "Votre commande est cuisinée et emballée en priorité par le restaurant."
+      },
+      {
+        icon: "🛵",
+        title: "Attribution immédiate",
+        desc: "Un coursier partenaire à proximité est affecté dès validation."
+      },
+      {
+        icon: "📍",
+        title: "Proximité garantie",
+        desc: "Enseignes idéalement situées autour de votre adresse à Agadir."
+      }
     ]
   },
   demand: {
     title: "Les plus demandés",
     badge: "Tendances en direct",
     subtitle: "Où tout le monde commande en ce moment ?",
-    description: "Les enseignes qui enregistrent le plus fort volume de commandes réelles et de réassorts sur Foodi.",
+    description:
+      "Les enseignes qui enregistrent le plus fort volume de commandes réelles et de réassorts sur Foodi.",
     highlights: [
-      { icon: "📈", title: "Volume certifié", desc: "Mise à jour dynamique selon les commandes confirmées aujourd'hui." },
-      { icon: "⭐", title: "Satisfaction vérifiée", desc: "Taux de satisfaction client systématiquement supérieur à 90%." },
-      { icon: "🍔", title: "Menus phares", desc: "Les best-sellers incontournables et nouveautés plébiscitées." }
+      {
+        icon: "📈",
+        title: "Volume certifié",
+        desc: "Mise à jour dynamique selon les commandes confirmées aujourd'hui."
+      },
+      {
+        icon: "⭐",
+        title: "Satisfaction vérifiée",
+        desc: "Basé sur les notes et avis vérifiés de nos clients."
+      },
+      {
+        icon: "🍔",
+        title: "Menus phares",
+        desc: "Les best-sellers incontournables et nouveautés plébiscitées."
+      }
     ]
   },
   budget: {
     title: "Moins de 50 MAD",
     badge: "Petits Prix",
     subtitle: "Repas complets sans minimum de commande",
-    description: "Une sélection économique négociée pour savourer de vrais plats à moins de 50 MAD.",
+    description:
+      "Une sélection économique négociée pour savourer de vrais plats à moins de 50 MAD.",
     highlights: [
-      { icon: "🏷️", title: "Plafond strict 50,00 MAD", desc: "Des tarifs clairs et accessibles pour tous les budgets quotidiens." },
-      { icon: "✨", title: "Aucun minimum requis", desc: "Commandez en solo sans obligation de panier minimum." },
-      { icon: "🥗", title: "Variété gourmande", desc: "Burgers, pizzas, plats marocains, sandwiches et salades." }
+      {
+        icon: "🏷️",
+        title: "Plafond strict 50,00 MAD",
+        desc: "Des tarifs clairs et accessibles pour tous les budgets quotidiens."
+      },
+      {
+        icon: "✨",
+        title: "Aucun minimum requis",
+        desc: "Commandez en solo sans obligation de panier minimum."
+      },
+      {
+        icon: "🥗",
+        title: "Variété gourmande",
+        desc: "Burgers, pizzas, plats marocains, sandwiches et salades."
+      }
     ]
   },
   popular: {
     title: "Les plus populaires",
     badge: "Avis Clients",
     subtitle: "Classement selon les notes vérifiées",
-    description: "Les restaurants les mieux notés et recommandés par la communauté des clients Foodi.",
+    description:
+      "Les restaurants les mieux notés et recommandés par la communauté des clients Foodi.",
     highlights: [
-      { icon: "⭐", title: "Avis 100% vérifiés", desc: "Seuls les utilisateurs ayant validé leur livraison peuvent noter." },
-      { icon: "🏆", title: "Excellence & Régularité", desc: "Tenue des délais, température des plats et soin de l'emballage." },
-      { icon: "🤝", title: "Partenaires de référence", desc: "Les plus grandes franchises et spécialités de renom." }
+      {
+        icon: "⭐",
+        title: "Avis 100% vérifiés",
+        desc: "Seuls les utilisateurs ayant validé leur livraison peuvent noter."
+      },
+      {
+        icon: "🏆",
+        title: "Excellence & Régularité",
+        desc: "Tenue des délais, température des plats et soin de l'emballage."
+      },
+      {
+        icon: "🤝",
+        title: "Partenaires de référence",
+        desc: "Les plus grandes franchises et spécialités de renom."
+      }
     ]
   },
   all: {
     title: "Tous les restaurants",
     badge: "Réseau Foodi",
     subtitle: "Toutes les enseignes disponibles",
-    description: "Explorez notre catalogue complet de restaurants partenaires à Agadir avec filtres par catégorie.",
+    description:
+      "Explorez notre catalogue complet de restaurants partenaires à Agadir avec filtres par catégorie.",
     highlights: [
-      { icon: "🍽️", title: "+25 Enseignes", desc: "Fast-food, pizzerias traditionnelles, cuisine du monde et brasseries." },
-      { icon: "⚡", title: "Filtres instantanés", desc: "Affinez par promos, livraison gratuite ou cuisine en 1 clic." },
-      { icon: "📦", title: "Suivi de commande", desc: "Notification à chaque étape de votre commande jusqu'à la livraison." }
+      {
+        icon: "🍽️",
+        title: "+25 Enseignes",
+        desc: "Fast-food, pizzerias traditionnelles, cuisine du monde et brasseries."
+      },
+      {
+        icon: "⚡",
+        title: "Filtres instantanés",
+        desc: "Affinez par promos, livraison gratuite ou cuisine en 1 clic."
+      },
+      {
+        icon: "📦",
+        title: "Suivi de commande",
+        desc: "Notification à chaque étape de votre commande jusqu'à la livraison."
+      }
     ]
   }
 };
 
 export const HomePage: React.FC = () => {
-  const { address, user, favorites, toggleFavorite } = useApp();
+  const { address, user } = useApp();
   const userLat = address?.lat || 30.4278;
   const userLng = address?.lng || -9.5981;
 
@@ -222,31 +289,27 @@ export const HomePage: React.FC = () => {
   const [visibleCount, setVisibleCount] = useState(12);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [sectionInfo, setSectionInfo] = useState<SectionInfoModalData | null>(null);
-  const [pageLoading, setPageLoading] = useState(true);
+  const [pageLoading, setPageLoading] = useState<boolean>(() => getStoredRestaurants().length === 0);
 
   const observerRef = useRef<IntersectionObserver | null>(null);
   const filteredObserverRef = useRef<IntersectionObserver | null>(null);
   const isFirstMount = useRef(true);
 
   useEffect(() => {
+    if (!pageLoading) return;
     const timer = setTimeout(() => {
       setPageLoading(false);
-    }, 250);
+    }, 300);
     return () => clearTimeout(timer);
-  }, []);
+  }, [pageLoading]);
 
   useEffect(() => {
     if (isFirstMount.current) {
       isFirstMount.current = false;
       return;
     }
-
-    if (activeCuisine === "all") {
-      setVisibleCount(restaurants.length);
-    } else {
-      setVisibleCount(8);
-    }
-  }, [activeCuisine, restaurants.length]);
+    setVisibleCount(activeCuisine === "all" ? 12 : 8);
+  }, [activeCuisine]);
 
   const sentinelCallback = useCallback(
     (node: HTMLDivElement | null) => {
@@ -285,12 +348,6 @@ export const HomePage: React.FC = () => {
     return () => clearInterval(timer);
   }, []);
 
-  const handleToggleFavorite = (e: React.MouseEvent, slug: string) => {
-    e.stopPropagation();
-    e.preventDefault();
-    toggleFavorite(slug);
-  };
-
   const fastSliderRef = useRef<HTMLDivElement>(null);
   const popularSliderRef = useRef<HTMLDivElement>(null);
   const budgetSliderRef = useRef<HTMLDivElement>(null);
@@ -315,7 +372,11 @@ export const HomePage: React.FC = () => {
   }, [restaurants, userLat, userLng]);
 
   const popularRestaurants = useMemo(() => {
-    return [...restaurants].sort((a, b) => b.reviewCount - a.reviewCount);
+    return [...restaurants].sort((a, b) => {
+      const ratingDiff = (getRealRating(b).value ?? -1) - (getRealRating(a).value ?? -1);
+      if (ratingDiff !== 0) return ratingDiff;
+      return Number(b.reviewCount || 0) - Number(a.reviewCount || 0);
+    });
   }, [restaurants]);
 
   const mostInDemandRestaurants = useMemo(() => {
@@ -342,23 +403,10 @@ export const HomePage: React.FC = () => {
     return [...matched, ...remaining].slice(0, 9);
   }, [restaurants]);
 
-  const getSatisfactionScore = (restaurant: Restaurant): number => {
-    const scoreMap: Record<string, number> = {
-      mcdonalds: 94,
-      pizzahut: 96,
-      kfc: 93,
-      "burger-king": 92,
-      mistercook: 98,
-      otacos: 94,
-      dominos: 91,
-      crusty: 95,
-      "snack-rafiq": 97,
-      "kyoto-sushi": 99
-    };
-    if (scoreMap[restaurant.slug]) {
-      return scoreMap[restaurant.slug];
-    }
-    return Math.min(99, Math.max(88, Math.round((restaurant.rating / 5) * 100)));
+  const getSatisfactionScore = (restaurant: Restaurant): number | null => {
+    const { value } = getRealRating(restaurant);
+    if (value === null) return null;
+    return Math.min(100, Math.max(20, Math.round((value / 5) * 100)));
   };
 
   const getPromoBadge = (slug: string): string | null => {
@@ -386,7 +434,7 @@ export const HomePage: React.FC = () => {
   }, [activeCuisine, cuisines]);
 
   const filteredRestaurants = useMemo(() => {
-    let list = [...restaurants];
+    const list = [...restaurants];
     if (activeCuisine === "promotions") {
       return list.filter((r) => r.isPromo || r.deliveryFee === 0);
     }
@@ -431,82 +479,19 @@ export const HomePage: React.FC = () => {
     [filteredRestaurants.length]
   );
 
-  const renderRestaurantCard = (restaurant: Restaurant) => {
-    const deliv = getNearestBranchInfo(restaurant, userLat, userLng);
-    const prepTime = deliv.formattedTime;
-    const fee = Number(restaurant.deliveryFee);
-    const rating = Number(restaurant.rating);
-    const isFav = favorites.includes(restaurant.slug);
-    const cuisinesList = restaurant.cuisine || "Restaurant";
+  const currentHeroAd = HERO_ADS[activeHeroSlide];
+  const matchedHeroRestaurant = useMemo(
+    () => restaurants.find((r) => r.slug === currentHeroAd.restaurantSlug),
+    [restaurants, currentHeroAd.restaurantSlug]
+  );
+  const heroRealRating = useMemo(
+    () => (matchedHeroRestaurant ? getRealRating(matchedHeroRestaurant).value : null),
+    [matchedHeroRestaurant]
+  );
 
-    return (
-      <Link
-        key={restaurant.id}
-        to={user.isLoggedIn ? `/restaurants/${restaurant.slug}` : `/login?redirect=${encodeURIComponent(`/restaurants/${restaurant.slug}`)}`}
-        className="restaurant-card"
-      >
-        <div className="restaurant-card-banner-box">
-          <img
-            src={restaurant.cover || "/images/banners/mcdo1.png"}
-            alt={restaurant.name}
-            className="restaurant-card-banner-img"
-            loading="lazy"
-            onError={(e) => {
-              (e.target as HTMLImageElement).src =
-                "https://images.unsplash.com/photo-1550547660-d9450f859349?auto=format&fit=crop&w=600&q=80";
-            }}
-          />
-
-          {fee === 0 && <div className="badge-gratuit-floating">GRATUIT</div>}
-
-          <button
-            type="button"
-            onClick={(e) => handleToggleFavorite(e, restaurant.slug)}
-            className={`restaurant-card-fav-btn ${isFav ? "active" : ""}`}
-            title="Favoris"
-          >
-            <Heart size={16} fill={isFav ? "#EF4444" : "none"} color={isFav ? "#EF4444" : "#94A3B8"} strokeWidth={2.2} />
-          </button>
-
-          <div className="restaurant-card-logo-carre">
-            <img
-              src={restaurant.logo || "/images/logo.png"}
-              alt={restaurant.name}
-              className="restaurant-card-logo-img"
-            />
-          </div>
-        </div>
-
-        <div className="restaurant-card-body">
-          <div>
-            <h4 className="restaurant-card-name">{restaurant.name}</h4>
-            <p className="restaurant-card-cuisines">{cuisinesList}</p>
-          </div>
-
-          <div className="restaurant-card-meta">
-            <div className="meta-group">
-              {fee === 0 ? (
-                <span className="meta-item-gratuit">GRATUIT</span>
-              ) : (
-                <span className="meta-item">
-                  <Bike size={13} color="#FF5A00" />
-                  {fee.toFixed(0)} DH
-                </span>
-              )}
-              <span className="meta-item">
-                <Clock size={13} color="#FF5A00" />
-                {prepTime}
-              </span>
-            </div>
-
-            <span className="meta-rating">
-              <Star size={11} fill="#16A34A" />
-              {rating.toFixed(1)}
-            </span>
-          </div>
-        </div>
-      </Link>
-    );
+  const getRestaurantHref = (slug?: string) => {
+    const target = `/restaurants/${slug || ""}`;
+    return user.isLoggedIn ? target : `/login?redirect=${encodeURIComponent(target)}`;
   };
 
   if (pageLoading) {
@@ -523,9 +508,12 @@ export const HomePage: React.FC = () => {
         <div className="bg-[#FFF3EA] border-b border-[#FF5A00]/25 px-4 py-3">
           <div className="max-w-[1380px] mx-auto flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
             <div className="flex items-center gap-2.5 text-[#0B1020]">
-              <span className="w-6 h-6 rounded-full bg-[#FF5A00] text-white flex items-center justify-center shrink-0 text-xs font-black">!</span>
+              <span className="w-6 h-6 rounded-full bg-[#FF5A00] text-white flex items-center justify-center shrink-0 text-xs font-black">
+                !
+              </span>
               <span className="font-bold">
-                Votre profil n'est pas encore complet : vous devez sélectionner votre adresse de livraison à Agadir.
+                Votre profil n'est pas encore complet : vous devez sélectionner votre adresse de
+                livraison à Agadir.
               </span>
             </div>
             <Link
@@ -540,18 +528,16 @@ export const HomePage: React.FC = () => {
 
       <main className="home-container">
         <section className="search-section">
-          <div
-            className="search-input-wrapper"
+          <button
+            type="button"
+            className="search-input-wrapper w-full text-left cursor-pointer"
             onClick={() => setIsSearchOpen(true)}
           >
             <Search className="search-icon-left" />
-            <input
-              type="text"
-              readOnly
-              placeholder="Rechercher un restaurant (McDonald's, KFC, Pizza Hut, Mister Cook, Crusty...)"
-              className="search-input"
-            />
-          </div>
+            <span className="search-input block truncate">
+              Rechercher un restaurant (McDonald's, KFC, Pizza Hut, Mister Cook, Crusty...)
+            </span>
+          </button>
         </section>
 
         <section className="hero-slider-wrap">
@@ -560,15 +546,11 @@ export const HomePage: React.FC = () => {
             return (
               <Link
                 key={ad.id}
-                to={user.isLoggedIn ? `/restaurants/${ad.restaurantSlug}` : `/login?redirect=${encodeURIComponent(`/restaurants/${ad.restaurantSlug}`)}`}
+                to={getRestaurantHref(ad.restaurantSlug)}
                 className={`hero-slide ${isActive ? "active" : ""}`}
                 tabIndex={isActive ? 0 : -1}
               >
-                <img
-                  src={ad.image}
-                  alt={ad.title}
-                  className="hero-slide-bg"
-                />
+                <img src={ad.image} alt={ad.title} className="hero-slide-bg" />
                 <div className="hero-slide-overlay" />
 
                 <div
@@ -597,22 +579,24 @@ export const HomePage: React.FC = () => {
             <div className="hero-foodi-info-pill">
               <span className="hero-foodi-time-item">
                 <Clock size={13} color="#FF5A00" />
-                {HERO_ADS[activeHeroSlide].prepTime}
+                {currentHeroAd.prepTime}
               </span>
 
-              {HERO_ADS[activeHeroSlide].isFreeDelivery ? (
+              {currentHeroAd.isFreeDelivery ? (
                 <span className="hero-foodi-fee-gratuit">GRATUIT</span>
               ) : (
                 <span className="hero-foodi-fee-item">
                   <Bike size={13} color="#FF5A00" />
-                  {HERO_ADS[activeHeroSlide].deliveryFee}
+                  {currentHeroAd.deliveryFee}
                 </span>
               )}
 
-              <span className="meta-rating" style={{ padding: "4px 8px", fontSize: "12px" }}>
-                <Star size={12} fill="#16A34A" />
-                {HERO_ADS[activeHeroSlide].rating}
-              </span>
+              {heroRealRating !== null && (
+                <span className="meta-rating" style={{ padding: "4px 8px", fontSize: "12px" }}>
+                  <Star size={12} fill="#16A34A" />
+                  {heroRealRating.toFixed(1)}
+                </span>
+              )}
             </div>
           </div>
         </section>
@@ -687,7 +671,10 @@ export const HomePage: React.FC = () => {
 
         {activeCuisine !== "all" ? (
           <section className="filtered-category-view">
-            <div className="section-head-modern" style={{ paddingBottom: "12px", borderBottom: "1px solid #E2E8F0" }}>
+            <div
+              className="section-head-modern"
+              style={{ paddingBottom: "12px", borderBottom: "1px solid #E2E8F0" }}
+            >
               <div className="section-head-title-wrap">
                 <h3 className="section-title-modern">{activeCategoryName}</h3>
                 <p className="section-sub-modern">
@@ -721,7 +708,13 @@ export const HomePage: React.FC = () => {
             ) : (
               <>
                 <div className="restaurants-grid-4col">
-                  {paginatedFilteredRestaurants.map((restaurant) => renderRestaurantCard(restaurant))}
+                  {paginatedFilteredRestaurants.map((restaurant, idx) => (
+                    <RestaurantCard
+                      key={restaurant.id}
+                      restaurant={restaurant}
+                      animationIndex={idx}
+                    />
+                  ))}
                 </div>
 
                 {visibleCount < filteredRestaurants.length ? (
@@ -786,9 +779,9 @@ export const HomePage: React.FC = () => {
               </div>
 
               <div ref={fastSliderRef} className="slider-track">
-                {fastRestaurants.map((restaurant) => (
+                {fastRestaurants.map((restaurant, idx) => (
                   <div key={`fast-${restaurant.id}`} className="slider-card-item">
-                    {renderRestaurantCard(restaurant)}
+                    <RestaurantCard restaurant={restaurant} animationIndex={idx} />
                   </div>
                 ))}
               </div>
@@ -822,7 +815,7 @@ export const HomePage: React.FC = () => {
                     return (
                       <Link
                         key={`demand-${restaurant.id}`}
-                        to={user.isLoggedIn ? `/restaurants/${restaurant.slug}` : `/login?redirect=${encodeURIComponent(`/restaurants/${restaurant.slug}`)}`}
+                        to={getRestaurantHref(restaurant.slug)}
                         className="most-demand-card"
                       >
                         <div className="most-demand-logo-box">
@@ -838,12 +831,15 @@ export const HomePage: React.FC = () => {
                           <h4 className="most-demand-name">{restaurant.name}</h4>
 
                           <div className="most-demand-meta">
-                            <span className="most-demand-score">
-                              <ThumbsUp size={13} strokeWidth={2.4} />
-                              {score}%
-                            </span>
-
-                            <span className="most-demand-dot">•</span>
+                            {score !== null && (
+                              <>
+                                <span className="most-demand-score">
+                                  <ThumbsUp size={13} strokeWidth={2.4} />
+                                  {score}%
+                                </span>
+                                <span className="most-demand-dot">•</span>
+                              </>
+                            )}
 
                             <span className={`most-demand-fee ${isFree ? "free" : ""}`}>
                               <Bike size={13} strokeWidth={2.2} />
@@ -851,9 +847,7 @@ export const HomePage: React.FC = () => {
                             </span>
                           </div>
 
-                          {promoBadge && (
-                            <span className="most-demand-badge">{promoBadge}</span>
-                          )}
+                          {promoBadge && <span className="most-demand-badge">{promoBadge}</span>}
                         </div>
                       </Link>
                     );
@@ -905,7 +899,7 @@ export const HomePage: React.FC = () => {
                     return (
                       <Link
                         key={`budget-${meal.id}`}
-                        to={user.isLoggedIn ? `/restaurants/${meal.restaurant?.slug}` : `/login?redirect=${encodeURIComponent(`/restaurants/${meal.restaurant?.slug}`)}`}
+                        to={getRestaurantHref(meal.restaurant?.slug)}
                         className="budget-item-card"
                       >
                         <div className="budget-photo-box">
@@ -931,17 +925,23 @@ export const HomePage: React.FC = () => {
                         </div>
 
                         <div className="budget-info-body">
-                          <span className="budget-restu-name">
-                            {meal.restaurant?.name}
-                          </span>
+                          <span className="budget-restu-name">{meal.restaurant?.name}</span>
                           <h4 className="budget-dish-name">{meal.name}</h4>
                           <div className="budget-dish-price">
                             <span>{Number(meal.price).toFixed(2).replace(".", ",")} MAD</span>
-                            {meal.original_price && Number(meal.original_price) > Number(meal.price) && (
-                              <span style={{ textDecoration: "line-through", color: "#94A3B8", fontSize: "11px", marginLeft: "6px" }}>
-                                {Number(meal.original_price).toFixed(2).replace(".", ",")} MAD
-                              </span>
-                            )}
+                            {meal.original_price &&
+                              Number(meal.original_price) > Number(meal.price) && (
+                                <span
+                                  style={{
+                                    textDecoration: "line-through",
+                                    color: "#94A3B8",
+                                    fontSize: "11px",
+                                    marginLeft: "6px"
+                                  }}
+                                >
+                                  {Number(meal.original_price).toFixed(2).replace(".", ",")} MAD
+                                </span>
+                              )}
                           </div>
                           <div className="budget-delivery-meta">
                             {fee === 0 ? (
@@ -998,9 +998,9 @@ export const HomePage: React.FC = () => {
               </div>
 
               <div ref={popularSliderRef} className="slider-track">
-                {popularRestaurants.map((restaurant) => (
+                {popularRestaurants.map((restaurant, idx) => (
                   <div key={`pop-${restaurant.id}`} className="slider-card-item">
-                    {renderRestaurantCard(restaurant)}
+                    <RestaurantCard restaurant={restaurant} animationIndex={idx} />
                   </div>
                 ))}
               </div>
@@ -1012,11 +1012,10 @@ export const HomePage: React.FC = () => {
                   <span className="foodi-ad-pill">
                     <Sparkles size={13} /> Avec Foodi
                   </span>
-                  <h3 className="foodi-ad-title">
-                    Commandez plus vite avec Foodi
-                  </h3>
+                  <h3 className="foodi-ad-title">Commandez plus vite avec Foodi</h3>
                   <p className="foodi-ad-desc">
-                    Profitez du suivi en direct de votre commande, découvrez des offres exclusives et commandez vos repas préférés en quelques clics.
+                    Profitez du suivi en direct de votre commande, découvrez des offres exclusives et
+                    commandez vos repas préférés en quelques clics.
                   </p>
                 </div>
 
@@ -1058,7 +1057,13 @@ export const HomePage: React.FC = () => {
               </div>
 
               <div className="restaurants-grid-4col">
-                {paginatedRestaurants.map((restaurant) => renderRestaurantCard(restaurant))}
+                {paginatedRestaurants.map((restaurant, idx) => (
+                  <RestaurantCard
+                    key={restaurant.id}
+                    restaurant={restaurant}
+                    animationIndex={idx}
+                  />
+                ))}
               </div>
 
               {visibleCount < restaurants.length ? (
@@ -1094,10 +1099,15 @@ export const HomePage: React.FC = () => {
                       Rejoignez notre flotte de livreurs
                     </h3>
                     <p className="partner-recruitment-desc">
-                      Profitez d'horaires flexibles, de paiements rapides et de primes avantageuses en livrant avec Foodi à Agadir.
+                      Profitez d'horaires flexibles, de paiements rapides et de primes avantageuses
+                      en livrant avec Foodi à Agadir.
                     </p>
                     <Link
-                      to={user.isLoggedIn ? "/postuler-coursier" : `/login?redirect=${encodeURIComponent("/postuler-coursier")}`}
+                      to={
+                        user.isLoggedIn
+                          ? "/postuler-coursier"
+                          : `/login?redirect=${encodeURIComponent("/postuler-coursier")}`
+                      }
                       className="partner-recruitment-btn"
                     >
                       <span>Postuler comme coursier</span>
@@ -1126,10 +1136,15 @@ export const HomePage: React.FC = () => {
                       Enregistrez votre restaurant
                     </h3>
                     <p className="partner-recruitment-desc">
-                      Augmentez votre visibilité, attirez des milliers de nouveaux clients et développez vos ventes à emporter et en livraison.
+                      Augmentez votre visibilité, attirez des milliers de nouveaux clients et
+                      développez vos ventes à emporter et en livraison.
                     </p>
                     <Link
-                      to={user.isLoggedIn ? "/devenir-partenaire" : `/login?redirect=${encodeURIComponent("/devenir-partenaire")}`}
+                      to={
+                        user.isLoggedIn
+                          ? "/devenir-partenaire"
+                          : `/login?redirect=${encodeURIComponent("/devenir-partenaire")}`
+                      }
                       className="partner-recruitment-btn"
                     >
                       <span>Inscrire mon restaurant</span>

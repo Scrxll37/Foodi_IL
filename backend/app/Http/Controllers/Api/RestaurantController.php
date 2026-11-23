@@ -10,17 +10,38 @@ use App\Models\Restaurant;
 use App\Models\RestaurantSchedule;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 class RestaurantController extends Controller
 {
+    private function applyRealReviewAggregates($query)
+    {
+        return $query
+            ->addSelect([
+                'real_review_count' => DB::table('reviews')
+                    ->selectRaw('COUNT(*)')
+                    ->whereColumn('reviews.restaurant_id', 'restaurants.id')
+                    ->whereNotNull('reviews.restaurant_rating')
+                    ->whereBetween('reviews.restaurant_rating', [1, 5]),
+                'real_rating_avg' => DB::table('reviews')
+                    ->selectRaw('ROUND(AVG(restaurant_rating), 1)')
+                    ->whereColumn('reviews.restaurant_id', 'restaurants.id')
+                    ->whereNotNull('reviews.restaurant_rating')
+                    ->whereBetween('reviews.restaurant_rating', [1, 5]),
+            ]);
+    }
+
     public function index(Request $request): JsonResponse
     {
         $query = Restaurant::query()
+            ->select('restaurants.*')
             ->whereNull('parent_restaurant_id')
             ->where('approval_status', 'approved')
             ->where('status', 'active')
             ->with(['branches', 'cuisineTypes', 'schedules']);
+
+        $this->applyRealReviewAggregates($query);
 
         if ($search = $request->query('q')) {
             $query->where(function ($q) use ($search) {
@@ -57,13 +78,29 @@ class RestaurantController extends Controller
               ->where('status', 'active');
         };
 
+        $withRealRestaurantStats = [
+            'restaurant' => function ($q) {
+                $q->select('restaurants.id', 'restaurants.name', 'restaurants.slug', 'restaurants.logo_path', 'restaurants.base_delivery_fee')
+                  ->addSelect([
+                      'real_review_count' => DB::table('reviews')
+                          ->selectRaw('COUNT(*)')
+                          ->whereColumn('reviews.restaurant_id', 'restaurants.id')
+                          ->whereNotNull('reviews.restaurant_rating')
+                          ->whereBetween('reviews.restaurant_rating', [1, 5]),
+                      'real_rating_avg' => DB::table('reviews')
+                          ->selectRaw('ROUND(AVG(restaurant_rating), 1)')
+                          ->whereColumn('reviews.restaurant_id', 'restaurants.id')
+                          ->whereNotNull('reviews.restaurant_rating')
+                          ->whereBetween('reviews.restaurant_rating', [1, 5]),
+                  ]);
+            }
+        ];
+
         $featuredMeals = MenuItem::where('price', '<=', 50)
             ->where('is_available', true)
             ->where('is_featured', 1)
             ->whereHas('restaurant', $activeRestaurantConstraint)
-            ->with(['restaurant' => function ($q) {
-                $q->select('id', 'name', 'slug', 'logo_path', 'base_delivery_fee', 'rating_cache');
-            }])
+            ->with($withRealRestaurantStats)
             ->orderBy('sort_order', 'asc')
             ->orderBy('id', 'asc')
             ->get();
@@ -80,9 +117,7 @@ class RestaurantController extends Controller
                        ->orWhere('name', 'like', '%Boisson%')
                        ->orWhere('name', 'like', '%Drinks%');
                 })
-                ->with(['restaurant' => function ($q) {
-                    $q->select('id', 'name', 'slug', 'logo_path', 'base_delivery_fee', 'rating_cache');
-                }])
+                ->with($withRealRestaurantStats)
                 ->orderBy('sort_order', 'asc')
                 ->orderBy('price', 'asc')
                 ->take(30)
@@ -91,6 +126,11 @@ class RestaurantController extends Controller
 
         $formattedMeals = $meals->map(function ($meal) {
             $r = $meal->restaurant;
+            $count = $r ? (int) ($r->real_review_count ?? 0) : 0;
+            $realRating = ($r && $count > 0 && $r->real_rating_avg !== null)
+                ? (float) $r->real_rating_avg
+                : 0.0;
+
             return [
                 'id' => (string) $meal->id,
                 'name' => $meal->name,
@@ -106,7 +146,8 @@ class RestaurantController extends Controller
                     'slug' => $r ? $r->slug : '',
                     'logo_path' => $r ? ($r->logo_path ?? '/images/restaurants/McDonalds.png') : '/images/logo.png',
                     'base_delivery_fee' => $r ? (float) ($r->base_delivery_fee ?? 10.0) : 10.0,
-                    'rating_cache' => $r ? (float) ($r->rating_cache ?? 4.8) : 4.8,
+                    'rating_cache' => $realRating,
+                    'reviews_count' => $count,
                 ],
             ];
         })->values();
@@ -122,13 +163,15 @@ class RestaurantController extends Controller
     {
         $preview = request()->query('preview') === '1' || request()->header('X-Admin-Preview') === '1';
 
-        $query = Restaurant::where(function ($q) use ($idOrSlug) {
+        $query = Restaurant::select('restaurants.*')->where(function ($q) use ($idOrSlug) {
             $q->where('id', $idOrSlug)->orWhere('slug', $idOrSlug);
         });
 
         if (!$preview) {
             $query->where('approval_status', 'approved')->where('status', 'active');
         }
+
+        $this->applyRealReviewAggregates($query);
 
         $restaurant = $query->with([
             'branches',
@@ -476,14 +519,37 @@ class RestaurantController extends Controller
     {
         $primaryCuisine = $r->cuisineTypes->first();
 
+        // Compute real rating and review count directly from the `reviews` table
+        $reviewCount = isset($r->real_review_count)
+            ? (int) $r->real_review_count
+            : (int) DB::table('reviews')
+                ->where('restaurant_id', $r->id)
+                ->whereNotNull('restaurant_rating')
+                ->whereBetween('restaurant_rating', [1, 5])
+                ->count();
+
+        $avgRating = isset($r->real_rating_avg)
+            ? ($r->real_rating_avg !== null ? (float) $r->real_rating_avg : null)
+            : DB::table('reviews')
+                ->where('restaurant_id', $r->id)
+                ->whereNotNull('restaurant_rating')
+                ->whereBetween('restaurant_rating', [1, 5])
+                ->avg('restaurant_rating');
+
+        $realRating = ($reviewCount > 0 && $avgRating !== null)
+            ? round((float) $avgRating, 1)
+            : 0.0;
+
         return [
             'id' => (string) $r->id,
             'name' => $r->name,
             'slug' => $r->slug ?? Str::slug($r->name),
             'logo' => $r->logo_path ?? '/images/restaurants/McDonalds.png',
             'cover' => $r->cover_image_path ?? '/images/banners/mcdo1.png',
-            'rating' => (float) ($r->rating_cache ?? 4.8),
-            'reviewCount' => (int) ($r->total_ratings ?? 120),
+            'rating' => $realRating,
+            'rating_cache' => $realRating,
+            'reviewCount' => $reviewCount,
+            'reviews_count' => $reviewCount,
             'cuisine' => $primaryCuisine?->name ?? 'Fast Food',
             'cuisineSlug' => $primaryCuisine?->slug ?? 'fast-food',
             'deliveryTime' => ($r->estimated_prep_time_minutes ?? 20) . ' - ' . (($r->estimated_prep_time_minutes ?? 20) + 10) . ' min',
@@ -544,6 +610,32 @@ class RestaurantController extends Controller
                 })->values()->all(),
             ];
         })->values()->all();
+
+        $base['reviews'] = DB::table('reviews')
+    ->leftJoin('users', 'users.id', '=', 'reviews.customer_id')
+    ->where('reviews.restaurant_id', $r->id)
+    ->whereNotNull('reviews.restaurant_rating')
+    ->whereBetween('reviews.restaurant_rating', [1, 5])
+    ->orderByDesc('reviews.created_at')
+    ->limit(15)
+    ->get([
+        'reviews.id',
+        'reviews.restaurant_rating',
+        'reviews.restaurant_comment',
+        'reviews.created_at',
+        'users.name as customer_name',
+    ])
+    ->map(function ($rev) {
+        return [
+            'id' => (string) $rev->id,
+            'restaurant_rating' => (int) $rev->restaurant_rating,
+            'restaurant_comment' => $rev->restaurant_comment,
+            'customer_name' => $rev->customer_name ? explode(' ', trim($rev->customer_name))[0] : 'Client vérifié',
+            'created_at' => $rev->created_at,
+        ];
+    })
+    ->values()
+    ->all();
 
         return $base;
     }

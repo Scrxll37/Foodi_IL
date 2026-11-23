@@ -13,13 +13,16 @@ import {
   ChevronRight,
   Info,
   ThumbsUp,
-  Store
+  Store,
+  Search,
+  MessageSquareQuote
 } from "lucide-react";
 import { HomeHeader } from "../components/HomeHeader";
 import { MobileBottomNav } from "../components/MobileBottomNav";
 import { DishModal } from "../components/DishModal";
 import { Footer } from "../components/Footer";
 import { Loader } from "../components/Loader";
+import { getRealRating } from "../components/RestaurantCard";
 import { fetchRestaurant, getStoredRestaurant } from "../services/api";
 import { Restaurant, Dish } from "../types";
 import { useApp } from "../context/AppContext";
@@ -75,6 +78,7 @@ export const RestaurantDetailPage: React.FC = () => {
   const [pageLoading, setPageLoading] = useState<boolean>(true);
   const [isCategoryLoading, setIsCategoryLoading] = useState<boolean>(false);
   const [activeCategoryId, setActiveCategoryId] = useState<string>("all");
+  const [dishSearch, setDishSearch] = useState<string>("");
   const [selectedDish, setSelectedDish] = useState<Dish | null>(null);
   const [isInfoModalOpen, setIsInfoModalOpen] = useState(false);
   const [coverFailed, setCoverFailed] = useState(false);
@@ -85,7 +89,7 @@ export const RestaurantDetailPage: React.FC = () => {
       setPageLoading(false);
       return;
     }
-    fetchRestaurant(slug, true)
+    fetchRestaurant(slug)
       .then((data) => {
         if (data && data.name) {
           setRestaurant(data);
@@ -107,14 +111,21 @@ export const RestaurantDetailPage: React.FC = () => {
     return () => window.removeEventListener("focus", loadRestaurantData);
   }, [loadRestaurantData]);
 
-  const verifiedReviewCount = useMemo(() => {
-    return Math.max(0, Number(restaurant?.reviewCount ?? 0));
-  }, [restaurant]);
+  // Real DB rating & review count from `reviews` table
+  const { value: realRating, count: verifiedReviewCount } = useMemo(
+    () => getRealRating(restaurant),
+    [restaurant]
+  );
 
   const satisfactionRate = useMemo(() => {
-    if (!restaurant || !restaurant.rating) return null;
-    const score = Math.round((Number(restaurant.rating) / 5) * 100);
-    return Math.min(100, Math.max(50, score));
+    if (realRating === null || verifiedReviewCount <= 0) return null;
+    const score = Math.round((realRating / 5) * 100);
+    return Math.min(100, Math.max(20, score));
+  }, [realRating, verifiedReviewCount]);
+
+  const restaurantReviews = useMemo(() => {
+    const raw = (restaurant as any)?.reviews;
+    return Array.isArray(raw) ? raw : [];
   }, [restaurant]);
 
   const allDishes = useMemo(() => {
@@ -132,8 +143,10 @@ export const RestaurantDetailPage: React.FC = () => {
     return allDishes.filter((d) => (d.promoPrice && d.promoPrice > 0) || d.isPopular);
   }, [allDishes]);
 
+  const isClosed = restaurant?.isOpen === false;
+
   const handleDishClick = (dish: Dish, source?: HTMLElement | null) => {
-    if (dish.isAvailable === false) return;
+    if (isClosed || dish.isAvailable === false) return;
     if (!user.isLoggedIn) {
       navigate(`/login?redirect=${encodeURIComponent(window.location.pathname)}`);
       return;
@@ -162,14 +175,16 @@ export const RestaurantDetailPage: React.FC = () => {
   const scrollToCategory = (catId: string) => {
     setIsCategoryLoading(true);
     setActiveCategoryId(catId);
+    setDishSearch("");
     setTimeout(() => {
       setIsCategoryLoading(false);
-    }, 200);
+    }, 150);
+
     if (catId === "all" || catId === "promotions") {
       window.scrollTo({ top: 380, behavior: "smooth" });
       return;
     }
-    const element = document.getElementById(catId);
+    const element = document.getElementById(`cat-${catId}`);
     if (element) {
       element.scrollIntoView({ behavior: "smooth", block: "start" });
     }
@@ -182,8 +197,10 @@ export const RestaurantDetailPage: React.FC = () => {
 
   const displayedCategories = useMemo(() => {
     if (!restaurant || !Array.isArray(restaurant.categories)) return [];
+
+    let baseCategories = restaurant.categories;
     if (activeCategoryId === "promotions") {
-      return [
+      baseCategories = [
         {
           id: "promotions",
           name: "Promotions & Vedettes",
@@ -191,14 +208,24 @@ export const RestaurantDetailPage: React.FC = () => {
           dishes: promoDishes
         }
       ];
+    } else if (activeCategoryId !== "all") {
+      baseCategories = restaurant.categories.filter((cat) => cat.id === activeCategoryId);
     }
 
-    if (activeCategoryId !== "all") {
-      return restaurant.categories.filter((cat) => cat.id === activeCategoryId);
-    }
+    const q = dishSearch.trim().toLowerCase();
+    if (!q) return baseCategories;
 
-    return restaurant.categories;
-  }, [restaurant, activeCategoryId, promoDishes]);
+    return baseCategories
+      .map((cat) => ({
+        ...cat,
+        dishes: cat.dishes.filter(
+          (d) =>
+            d.name.toLowerCase().includes(q) ||
+            (d.description || "").toLowerCase().includes(q)
+        )
+      }))
+      .filter((cat) => cat.dishes.length > 0);
+  }, [restaurant, activeCategoryId, promoDishes, dishSearch]);
 
   if (pageLoading && !restaurant) {
     return <Loader fullScreen message="Chargement du restaurant et de la carte..." />;
@@ -231,14 +258,13 @@ export const RestaurantDetailPage: React.FC = () => {
     );
   }
 
-  const isClosed = restaurant.isOpen === false;
-
   return (
     <div className="min-h-screen bg-[#FAF8F5] flex flex-col justify-between">
       <div>
         <HomeHeader showBackButton />
 
         <main className="max-w-[1380px] mx-auto px-0 sm:px-6 pt-0 sm:pt-4 space-y-6 pb-20 md:pb-16">
+          {/* Restaurant Hero Banner */}
           <div className="relative rounded-none sm:rounded-3xl overflow-hidden shadow-lg border-b sm:border border-[#0B1020]/8 bg-[#0B1020]">
             <div className="relative w-full h-64 sm:h-80 md:h-96 overflow-hidden">
               {restaurant.cover && !coverFailed ? (
@@ -251,7 +277,9 @@ export const RestaurantDetailPage: React.FC = () => {
                   <img
                     src={restaurant.cover}
                     alt={restaurant.name}
-                    className="relative z-10 w-full h-full object-cover object-center"
+                    className={`relative z-10 w-full h-full object-cover object-center ${
+                      isClosed ? "grayscale opacity-75" : ""
+                    }`}
                     onError={() => setCoverFailed(true)}
                   />
                 </>
@@ -333,14 +361,23 @@ export const RestaurantDetailPage: React.FC = () => {
                         </>
                       )}
 
-                      {verifiedReviewCount > 0 && satisfactionRate !== null ? (
-                        <>
-                          <ThumbsUp className="w-3.5 h-3.5 fill-emerald-400 text-emerald-400 shrink-0" />
-                          <span className="font-black text-emerald-300">{satisfactionRate}%</span>
+                      {realRating !== null && verifiedReviewCount > 0 ? (
+                        <button
+                          type="button"
+                          onClick={() => setIsInfoModalOpen(true)}
+                          className="inline-flex items-center gap-1.5 hover:underline cursor-pointer"
+                        >
+                          <Star className="w-3.5 h-3.5 fill-[#FF5A00] text-[#FF5A00] shrink-0" />
+                          <span className="font-black text-white">{realRating.toFixed(1)}</span>
+                          {satisfactionRate !== null && (
+                            <span className="text-emerald-300 font-extrabold text-[11px]">
+                              ({satisfactionRate}%)
+                            </span>
+                          )}
                           <span className="text-white/80 font-normal text-[11px] sm:text-xs">
-                            ({verifiedReviewCount.toLocaleString()} avis)
+                            • {verifiedReviewCount.toLocaleString()} avis
                           </span>
-                        </>
+                        </button>
                       ) : (
                         <span className="px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 text-[10px] font-black uppercase">
                           Nouveau
@@ -387,7 +424,7 @@ export const RestaurantDetailPage: React.FC = () => {
                     title="Informations & Avis vérifiés"
                   >
                     <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
-                    <span>Infos</span>
+                    <span>Infos & Avis</span>
                     <ChevronRight className="w-3.5 h-3.5 text-white/80" />
                   </button>
                 </div>
@@ -395,6 +432,16 @@ export const RestaurantDetailPage: React.FC = () => {
             </div>
           </div>
 
+          {/* Closed Banner */}
+          {isClosed && (
+            <div className="mx-3 sm:mx-0 p-3.5 rounded-2xl bg-red-50 border border-red-200 text-red-700 text-xs font-bold flex items-center justify-between gap-3">
+              <span>
+                Cet établissement est actuellement fermé et n'accepte pas de nouvelles commandes.
+              </span>
+            </div>
+          )}
+
+          {/* Mobile Info Bar */}
           <div className="px-3 sm:px-0 lg:hidden">
             <div className="bg-white rounded-2xl sm:rounded-3xl p-3 sm:p-4 border border-[#0B1020]/8 shadow-xs flex items-center justify-between gap-2.5">
               <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
@@ -429,12 +476,13 @@ export const RestaurantDetailPage: React.FC = () => {
                 title="Informations & Avis vérifiés"
               >
                 <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
-                <span className="hidden xs:inline sm:inline">Infos & Avis</span>
+                <span>Infos & Avis</span>
                 <ChevronRight className="w-3.5 h-3.5 text-neutral-400" />
               </button>
             </div>
           </div>
 
+          {/* Mobile Sticky Category Pills */}
           <div className="lg:hidden sticky top-[68px] z-30 bg-[#FAF8F5]/95 backdrop-blur-md py-2.5 px-3 sm:px-0 border-y border-[#0B1020]/8">
             <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-0.5">
               <button
@@ -480,6 +528,7 @@ export const RestaurantDetailPage: React.FC = () => {
             </div>
           </div>
 
+          {/* Menu Grid */}
           <div className="grid grid-cols-1 lg:grid-cols-4 gap-6 items-start px-3 sm:px-0">
             <aside className="hidden lg:block lg:col-span-1 sticky top-24 space-y-2">
               <div className="p-4 rounded-3xl bg-white border border-[#0B1020]/8 shadow-xs space-y-1.5">
@@ -567,20 +616,47 @@ export const RestaurantDetailPage: React.FC = () => {
             </aside>
 
             <div
-              className={`lg:col-span-3 space-y-8 transition-opacity duration-200 ${
+              className={`lg:col-span-3 space-y-6 transition-opacity duration-200 ${
                 isCategoryLoading ? "opacity-50 pointer-events-none" : "opacity-100"
               }`}
             >
+              {/* In-menu Search Bar */}
+              <div className="relative">
+                <Search className="w-4 h-4 text-[#7A8194] absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={dishSearch}
+                  onChange={(e) => setDishSearch(e.target.value)}
+                  placeholder={`Rechercher un plat chez ${restaurant.name}...`}
+                  className="w-full h-11 pl-11 pr-10 rounded-2xl bg-white border border-[#0B1020]/10 text-xs font-bold text-[#0B1020] placeholder:text-[#94A3B8] focus:outline-none focus:border-[#FF5A00] transition-colors"
+                />
+                {dishSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setDishSearch("")}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full bg-neutral-100 hover:bg-neutral-200 flex items-center justify-center text-neutral-600 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+
               {displayedCategories.length === 0 ? (
                 <div className="p-8 rounded-3xl bg-white border border-[#0B1020]/8 text-center space-y-2">
-                  <p className="text-sm font-black text-[#0B1020]">Aucun plat disponible</p>
+                  <p className="text-sm font-black text-[#0B1020]">Aucun plat trouvé</p>
                   <p className="text-xs text-[#7A8194]">
-                    La carte de ce restaurant est en cours de mise à jour.
+                    {dishSearch
+                      ? `Aucun plat ne correspond à "${dishSearch}".`
+                      : "La carte de ce restaurant est en cours de mise à jour."}
                   </p>
                 </div>
               ) : (
                 displayedCategories.map((category) => (
-                  <section key={category.id} id={category.id} className="space-y-4 scroll-mt-24">
+                  <section
+                    key={category.id}
+                    id={`cat-${category.id}`}
+                    className="space-y-4 scroll-mt-32"
+                  >
                     <div className="flex flex-col pb-2.5 border-b border-[#0B1020]/8">
                       <div className="flex items-center justify-between">
                         <h2 className="text-xl font-black text-[#0B1020] flex items-center gap-2">
@@ -595,13 +671,14 @@ export const RestaurantDetailPage: React.FC = () => {
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       {category.dishes.map((dish) => {
                         const isSoldOut = dish.isAvailable === false;
+                        const disabled = isClosed || isSoldOut;
                         const hasPromo = Boolean(dish.promoPrice && dish.promoPrice > 0);
                         return (
                           <div
                             key={dish.id}
                             onClick={() => handleDishClick(dish)}
                             className={`p-4 rounded-2xl bg-white border border-[#0B1020]/8 transition-all flex gap-4 group ${
-                              isSoldOut
+                              disabled
                                 ? "opacity-60 cursor-not-allowed"
                                 : "hover:border-[#FF5A00]/40 hover:shadow-md cursor-pointer"
                             }`}
@@ -643,7 +720,7 @@ export const RestaurantDetailPage: React.FC = () => {
                                   )}
                                 </div>
 
-                                {!isSoldOut && (
+                                {!disabled && (
                                   <button
                                     type="button"
                                     onClick={(e) => {
@@ -689,10 +766,11 @@ export const RestaurantDetailPage: React.FC = () => {
         <Footer />
       </div>
 
+      {/* Info & Real Reviews Modal */}
       {isInfoModalOpen && (
         <div className="conflict-modal-overlay" onClick={() => setIsInfoModalOpen(false)}>
           <div
-            className="bg-white rounded-3xl max-w-lg w-full p-6 sm:p-8 shadow-2xl relative animate-in zoom-in-95 duration-200 space-y-6 max-h-[85vh] overflow-y-auto"
+            className="bg-white rounded-3xl max-w-lg w-full p-6 sm:p-8 shadow-2xl relative animate-in zoom-in-95 duration-200 space-y-5 max-h-[85vh] overflow-y-auto"
             onClick={(e) => e.stopPropagation()}
           >
             <button
@@ -755,37 +833,80 @@ export const RestaurantDetailPage: React.FC = () => {
               </div>
             </div>
 
+            {/* Real DB Rating Summary */}
             <div className="bg-[#FAF8F5] rounded-2xl p-4 border border-[#0B1020]/6 space-y-4">
-              {verifiedReviewCount > 0 && satisfactionRate !== null ? (
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-3">
-                    <span className="text-3xl font-black text-[#0B1020]">
-                      {Number(restaurant.rating).toFixed(1)}
-                    </span>
-                    <div>
-                      <div className="flex items-center text-[#FF5A00]">
-                        {Array.from({ length: 5 }).map((_, idx) => (
-                          <Star
-                            key={idx}
-                            className={`w-4 h-4 ${
-                              idx < Math.round(Number(restaurant.rating))
-                                ? "fill-[#FF5A00]"
-                                : "text-neutral-300"
-                            }`}
-                          />
-                        ))}
-                      </div>
-                      <span className="text-xs text-[#7A8194] mt-0.5 block">
-                        {verifiedReviewCount} avis vérifié{verifiedReviewCount > 1 ? "s" : ""}
+              {realRating !== null && verifiedReviewCount > 0 ? (
+                <>
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-3">
+                      <span className="text-3xl font-black text-[#0B1020]">
+                        {realRating.toFixed(1)}
                       </span>
+                      <div>
+                        <div className="flex items-center text-[#FF5A00]">
+                          {Array.from({ length: 5 }).map((_, idx) => (
+                            <Star
+                              key={idx}
+                              className={`w-4 h-4 ${
+                                idx < Math.round(realRating)
+                                  ? "fill-[#FF5A00]"
+                                  : "text-neutral-300"
+                              }`}
+                            />
+                          ))}
+                        </div>
+                        <span className="text-xs text-[#7A8194] mt-0.5 block">
+                          {verifiedReviewCount} avis vérifié{verifiedReviewCount > 1 ? "s" : ""}
+                        </span>
+                      </div>
                     </div>
+
+                    {satisfactionRate !== null && (
+                      <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-[#0B1020]/10">
+                        <ThumbsUp className="w-4 h-4 text-emerald-600 fill-emerald-600" />
+                        <span className="text-sm font-black text-[#0B1020]">
+                          {satisfactionRate}%
+                        </span>
+                      </div>
+                    )}
                   </div>
 
-                  <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-[#0B1020]/10">
-                    <ThumbsUp className="w-4 h-4 text-emerald-600 fill-emerald-600" />
-                    <span className="text-sm font-black text-[#0B1020]">{satisfactionRate}%</span>
-                  </div>
-                </div>
+                  {/* Verified Customer Comments from `reviews` table */}
+                  {restaurantReviews.some((rv: any) => rv.restaurant_comment) && (
+                    <div className="pt-3 border-t border-[#0B1020]/8 space-y-2.5 max-h-52 overflow-y-auto pr-1">
+                      {restaurantReviews
+                        .filter((rv: any) => rv.restaurant_comment)
+                        .map((rv: any) => (
+                          <div
+                            key={rv.id}
+                            className="p-3 rounded-xl bg-white border border-[#0B1020]/6 space-y-1"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-extrabold text-[#0B1020]">
+                                {rv.customer_name || "Client vérifié"}
+                              </span>
+                              <div className="flex items-center gap-0.5 text-[#FF5A00]">
+                                {Array.from({ length: 5 }).map((_, i) => (
+                                  <Star
+                                    key={i}
+                                    className={`w-3 h-3 ${
+                                      i < Number(rv.restaurant_rating)
+                                        ? "fill-[#FF5A00]"
+                                        : "text-neutral-200"
+                                    }`}
+                                  />
+                                ))}
+                              </div>
+                            </div>
+                            <p className="text-xs text-[#3B4256] leading-relaxed flex items-start gap-1.5">
+                              <MessageSquareQuote className="w-3.5 h-3.5 text-[#FF5A00] shrink-0 mt-0.5" />
+                              <span>{rv.restaurant_comment}</span>
+                            </p>
+                          </div>
+                        ))}
+                    </div>
+                  )}
+                </>
               ) : (
                 <div className="text-center py-2 space-y-1">
                   <div className="text-sm font-black text-[#0B1020]">

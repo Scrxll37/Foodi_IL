@@ -59,6 +59,11 @@ Route::post('/auth/login', [AuthController::class, 'login']);
 Route::post('/auth/register', [AuthController::class, 'register']);
 Route::get('/auth/me', [AuthController::class, 'me']);
 Route::post('/auth/profile', [AuthController::class, 'updateProfile']);
+Route::post('/auth/email/send-otp', [AuthController::class, 'sendEmailOtp']);
+Route::post('/auth/email/verify-otp', [AuthController::class, 'verifyEmailOtp']);
+Route::post('/auth/send-otp', [AuthController::class, 'sendEmailOtp']);
+Route::post('/auth/verify-otp', [AuthController::class, 'verifyEmailOtp']);
+Route::post('/auth/change-password', [AuthController::class, 'changePassword']);
 
 Route::get('/notifications', [NotificationController::class, 'index']);
 Route::post('/notifications/read', [NotificationController::class, 'markRead']);

@@ -226,7 +226,7 @@ export const OrderTrackingPage: React.FC = () => {
     }
 
     try {
-      const res = await trackOrder(token);
+      const res: any = await trackOrder(token);
       const serverOrder = res?.order ?? res?.data ?? res;
       if (
         serverOrder &&
