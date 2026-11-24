@@ -1,8 +1,19 @@
-import React, { useState, useEffect } from "react";
-import { Mail, ShieldCheck, X, Check, ArrowRight, RotateCcw, Phone, Lock, Eye, EyeOff } from "lucide-react";
+import React, { useState, useEffect, useCallback } from "react";
+import {
+  Mail,
+  ShieldCheck,
+  X,
+  Check,
+  ArrowRight,
+  RotateCcw,
+  Phone,
+  Lock,
+  Eye,
+  EyeOff
+} from "lucide-react";
 import { OtpInput } from "./OtpInput";
 import { PhoneCountryInput } from "./PhoneCountryInput";
-import { apiFetch, apiUpdateProfile } from "../services/api";
+import { apiFetch } from "../services/api";
 
 /* =========================================================
    1. EMAIL CHANGE MODAL (OTP via backend/storage/EmailSender)
@@ -45,8 +56,6 @@ export const EmailChangeModal: React.FC<EmailChangeModalProps> = ({
     return () => clearTimeout(t);
   }, [cooldown]);
 
-  if (!isOpen) return null;
-
   const sendOtp = async () => {
     const trimmed = newEmail.trim().toLowerCase();
     if (!trimmed || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) {
@@ -66,11 +75,13 @@ export const EmailChangeModal: React.FC<EmailChangeModalProps> = ({
         body: JSON.stringify({
           user_id: userId,
           current_email: currentEmail,
-          new_email: trimmed
+          new_email: trimmed,
+          type: "email_change"
         })
       });
+      setOtp("");
       setStep("otp");
-      setCooldown(45);
+      setCooldown(30);
     } catch (err: any) {
       setError(err?.message || "Impossible d'envoyer le code de vérification.");
     } finally {
@@ -78,33 +89,43 @@ export const EmailChangeModal: React.FC<EmailChangeModalProps> = ({
     }
   };
 
-  const verifyOtp = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (otp.length < 6) {
-      setError("Veuillez saisir le code à 6 chiffres reçu par e-mail.");
-      return;
-    }
+  const submitVerify = useCallback(
+    async (codeToVerify: string) => {
+      if (codeToVerify.length < 6) {
+        setError("Veuillez saisir le code à 6 chiffres reçu par e-mail.");
+        return;
+      }
 
-    setError("");
-    setLoading(true);
-    try {
-      await apiFetch("/auth/email/verify-otp", {
-        method: "POST",
-        body: JSON.stringify({
-          user_id: userId,
-          current_email: currentEmail,
-          new_email: newEmail.trim().toLowerCase(),
-          code: otp
-        })
-      });
-      await onSuccess(newEmail.trim().toLowerCase());
-      onClose();
-    } catch (err: any) {
-      setError(err?.message || "Code invalide ou expiré.");
-    } finally {
-      setLoading(false);
-    }
+      setError("");
+      setLoading(true);
+      try {
+        const trimmed = newEmail.trim().toLowerCase();
+        await apiFetch("/auth/email/verify-otp", {
+          method: "POST",
+          body: JSON.stringify({
+            user_id: userId,
+            current_email: currentEmail,
+            new_email: trimmed,
+            code: codeToVerify
+          })
+        });
+        await onSuccess(trimmed);
+        onClose();
+      } catch (err: any) {
+        setError(err?.message || "Code invalide ou expiré.");
+      } finally {
+        setLoading(false);
+      }
+    },
+    [newEmail, userId, currentEmail, onSuccess, onClose]
+  );
+
+  const handleVerifyForm = (e: React.FormEvent) => {
+    e.preventDefault();
+    submitVerify(otp);
   };
+
+  if (!isOpen) return null;
 
   return (
     <div
@@ -144,7 +165,13 @@ export const EmailChangeModal: React.FC<EmailChangeModalProps> = ({
         )}
 
         {step === "email" ? (
-          <div className="space-y-4 text-xs">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              sendOtp();
+            }}
+            className="space-y-4 text-xs"
+          >
             {currentEmail && (
               <div className="p-3 rounded-xl bg-[#FAF8F5] border border-[#0B1020]/6 flex items-center justify-between">
                 <span className="text-[#7A8194] font-semibold">Actuelle</span>
@@ -160,28 +187,29 @@ export const EmailChangeModal: React.FC<EmailChangeModalProps> = ({
                 onChange={(e) => setNewEmail(e.target.value)}
                 placeholder="nouveau.mail@exemple.com"
                 autoFocus
+                required
                 className="w-full px-3.5 py-2.5 rounded-xl border border-[#0B1020]/15 focus:border-[#FF5A00] focus:ring-2 focus:ring-[#FF5A00]/15 outline-none font-semibold"
               />
             </div>
 
             <button
-              type="button"
+              type="submit"
               disabled={loading}
-              onClick={sendOtp}
               className="w-full py-3 rounded-xl bg-[#FF5A00] hover:bg-[#e55000] text-white font-black flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
             >
               <span>{loading ? "Envoi en cours..." : "Envoyer le code"}</span>
               <ArrowRight className="w-4 h-4" />
             </button>
-          </div>
+          </form>
         ) : (
-          <form onSubmit={verifyOtp} className="space-y-5 text-xs">
+          <form onSubmit={handleVerifyForm} className="space-y-5 text-xs">
             <OtpInput
               value={otp}
               onChange={(v) => {
                 setOtp(v);
                 if (error) setError("");
               }}
+              onComplete={submitVerify}
               hasError={Boolean(error)}
               disabled={loading}
             />
@@ -362,7 +390,7 @@ export const PhoneChangeModal: React.FC<PhoneChangeModalProps> = ({
 };
 
 /* =========================================================
-   3. PASSWORD CHANGE MODAL (For all user types)
+   3. PASSWORD CHANGE MODAL (Calls /auth/change-password)
 ========================================================= */
 export interface PasswordChangeModalProps {
   isOpen: boolean;
@@ -411,11 +439,14 @@ export const PasswordChangeModal: React.FC<PasswordChangeModalProps> = ({
     setError("");
     setSaving(true);
     try {
-      await apiUpdateProfile({
-        id: userId,
-        current_password: currentPassword || undefined,
-        password: newPassword
-      } as any);
+      await apiFetch("/auth/change-password", {
+        method: "POST",
+        body: JSON.stringify({
+          user_id: userId,
+          current_password: currentPassword || undefined,
+          new_password: newPassword
+        })
+      });
       onSuccess?.();
       onClose();
     } catch (err: any) {

@@ -1,17 +1,19 @@
 import React, { useRef, useEffect } from "react";
 
-interface OtpInputProps {
+export interface OtpInputProps {
   value: string;
   onChange: (value: string) => void;
+  onComplete?: (code: string) => void;
   length?: number;
-  disabled?: boolean;
   hasError?: boolean;
+  disabled?: boolean;
   autoFocus?: boolean;
 }
 
 export const OtpInput: React.FC<OtpInputProps> = ({
   value,
   onChange,
+  onComplete,
   length = 6,
   disabled = false,
   hasError = false,
@@ -38,6 +40,10 @@ export const OtpInput: React.FC<OtpInputProps> = ({
 
     if (cleanDigit && index < length - 1) {
       inputRefs.current[index + 1]?.focus();
+    }
+
+    if (nextVal.length === length && !nextVal.includes(" ")) {
+      onComplete?.(nextVal);
     }
   };
 
@@ -70,6 +76,10 @@ export const OtpInput: React.FC<OtpInputProps> = ({
     onChange(pasted);
     const targetIdx = Math.min(pasted.length, length - 1);
     inputRefs.current[targetIdx]?.focus();
+
+    if (pasted.length === length) {
+      onComplete?.(pasted);
+    }
   };
 
   return (

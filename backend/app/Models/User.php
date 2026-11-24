@@ -23,10 +23,10 @@ class User extends Authenticatable
         'role',
         'status',
         'avatar_url',
-        'current_team_id',
-        'suspended_until',
-        'banned_at',
-        'ban_reason',
+        'email_verified_at',
+        'last_login_at',
+        'last_login_ip',
+        'last_device_fingerprint',
     ];
 
     protected $hidden = [

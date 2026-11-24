@@ -1,9 +1,10 @@
-import React, { useState } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useApp } from "../context/AppContext";
 import { AuthLayoutShell } from "../components/AuthLayoutShell";
 import { PhoneCountryInput } from "../components/PhoneCountryInput";
-import { apiRegister } from "../services/api";
+import { OtpInput } from "../components/OtpInput";
+import { apiFetch, apiRegister } from "../services/api";
 
 export const RegisterPage: React.FC = () => {
   const navigate = useNavigate();
@@ -11,7 +12,7 @@ export const RegisterPage: React.FC = () => {
   const redirectPath = searchParams.get("redirect") || "/";
   const { login } = useApp();
 
-  const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [countryCode, setCountryCode] = useState("+212");
@@ -22,8 +23,29 @@ export const RegisterPage: React.FC = () => {
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [agreed, setAgreed] = useState(true);
   const [honeypot, setHoneypot] = useState("");
+  const [otp, setOtp] = useState("");
+  const [cooldown, setCooldown] = useState(0);
   const [clientErrors, setClientErrors] = useState<Record<string, string>>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // Redirect to index immediately if locked out for 10 minutes
+  useEffect(() => {
+    const lockUntil = Number(localStorage.getItem("foodi_reg_lock_until") || 0);
+    if (lockUntil > Date.now()) {
+      navigate("/?locked=register", { replace: true });
+    }
+  }, [navigate]);
+
+  useEffect(() => {
+    if (cooldown <= 0) return;
+    const t = setTimeout(() => setCooldown((c) => c - 1), 1000);
+    return () => clearTimeout(t);
+  }, [cooldown]);
+
+  const triggerLockoutRedirect = useCallback(() => {
+    localStorage.setItem("foodi_reg_lock_until", String(Date.now() + 10 * 60 * 1000));
+    navigate("/?locked=register", { replace: true });
+  }, [navigate]);
 
   const validateStep1 = (): boolean => {
     const errs: Record<string, string> = {};
@@ -83,8 +105,9 @@ export const RegisterPage: React.FC = () => {
     }
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  // Step 3 -> Send OTP email before inserting the account
+  const handleSendOtp = async (e?: React.FormEvent) => {
+    e?.preventDefault();
     if (isSubmitting || honeypot) return;
 
     if (!agreed) {
@@ -98,48 +121,110 @@ export const RegisterPage: React.FC = () => {
     setIsSubmitting(true);
     setClientErrors({});
 
-    const fullPhone = `${countryCode} ${phone.trim()}`;
-
     try {
-      const res: any = await apiRegister({
-        name: name.trim(),
-        email: email.trim(),
-        phone: fullPhone,
-        password
+      await apiFetch("/auth/send-otp", {
+        method: "POST",
+        body: JSON.stringify({
+          name: name.trim(),
+          email: email.trim().toLowerCase(),
+          type: "register"
+        })
       });
 
-      if (res.success && res.user) {
-        login(res.user.email || email.trim(), {
-          id: res.user.id,
-          name: res.user.name,
-          email: res.user.email,
-          phone: res.user.phone || fullPhone,
-          role: res.user.role || "client"
-        });
-
-        const nextUrl =
-          redirectPath && redirectPath !== "/"
-            ? `/myaddress?complete=1&redirect=${encodeURIComponent(redirectPath)}`
-            : "/myaddress?complete=1";
-        navigate(nextUrl, { replace: true });
-      } else {
-        const mappedErrors: Record<string, string> = {};
-        if (res.errors && typeof res.errors === "object") {
-          for (const [key, val] of Object.entries(res.errors)) {
-            mappedErrors[key] = Array.isArray(val) ? String(val[0]) : String(val);
-          }
-        }
-        mappedErrors.general =
-          res.message || "Impossible de créer le compte. Veuillez vérifier vos informations.";
-        setClientErrors(mappedErrors);
-      }
+      setOtp("");
+      setCooldown(30);
+      setStep(4);
+      window.scrollTo({ top: 0, behavior: "smooth" });
     } catch (err: any) {
+      if (err?.locked || err?.status === 429) {
+        triggerLockoutRedirect();
+        return;
+      }
       setClientErrors({
-        general: err?.message || "Erreur de connexion au serveur. Veuillez réessayer."
+        general: err?.message || "Impossible d'envoyer le code de vérification par e-mail."
       });
     } finally {
       setIsSubmitting(false);
     }
+  };
+
+  // Step 4 -> Verify OTP + insert user in MySQL + log in
+  const submitRegisterWithOtp = useCallback(
+    async (codeToVerify: string) => {
+      if (isSubmitting || codeToVerify.length < 6) return;
+
+      setIsSubmitting(true);
+      setClientErrors({});
+
+      const fullPhone = `${countryCode} ${phone.trim()}`;
+
+      try {
+        const res: any = await apiRegister({
+          name: name.trim(),
+          email: email.trim().toLowerCase(),
+          phone: fullPhone,
+          password,
+          code: codeToVerify
+        });
+
+        if (res.success && res.user) {
+          localStorage.removeItem("foodi_reg_lock_until");
+          if (res.token) {
+            localStorage.setItem("token", res.token);
+          }
+          login(res.user.email || email.trim(), {
+            id: res.user.id,
+            name: res.user.name,
+            email: res.user.email,
+            phone: res.user.phone || fullPhone,
+            role: res.user.role || "client"
+          });
+
+          const nextUrl =
+            redirectPath && redirectPath !== "/"
+              ? `/myaddress?complete=1&redirect=${encodeURIComponent(redirectPath)}`
+              : "/myaddress?complete=1";
+          navigate(nextUrl, { replace: true });
+        } else {
+          setOtp("");
+          setClientErrors({
+            otp: res.message || "Code invalide ou expiré. Veuillez réessayer."
+          });
+        }
+      } catch (err: any) {
+        if (err?.locked || err?.status === 429) {
+          triggerLockoutRedirect();
+          return;
+        }
+        setOtp("");
+        setClientErrors({
+          otp: err?.message || "Code invalide ou expiré. Veuillez réessayer."
+        });
+      } finally {
+        setIsSubmitting(false);
+      }
+    },
+    [
+      isSubmitting,
+      countryCode,
+      phone,
+      name,
+      email,
+      password,
+      login,
+      redirectPath,
+      navigate,
+      triggerLockoutRedirect
+    ]
+  );
+
+  const handleVerifyForm = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (otp.length < 6) {
+      setClientErrors({ otp: "Veuillez saisir le code complet à 6 chiffres." });
+      return;
+    }
+    submitRegisterWithOtp(otp);
   };
 
   return (
@@ -179,12 +264,25 @@ export const RegisterPage: React.FC = () => {
             onClick={() => {
               if (validateStep1() && validateStep2()) setStep(3);
             }}
-            className={`auth-step-pill ${step === 3 ? "active" : "inactive"}`}
-            style={{ cursor: step === 3 ? "default" : "pointer" }}
+            className={`auth-step-pill ${step === 3 ? "active" : step > 3 ? "completed" : "inactive"}`}
           >
-            3
+            {step > 3 ? <i className="fa-solid fa-check" /> : "3"}
           </button>
           <span className="auth-step-label">Confirmer</span>
+        </div>
+
+        <div className={`auth-step-line ${step > 3 ? "completed" : ""}`} />
+
+        <div className="auth-step-node">
+          <button
+            type="button"
+            disabled
+            className={`auth-step-pill ${step === 4 ? "active" : "inactive"}`}
+            style={{ cursor: "default" }}
+          >
+            4
+          </button>
+          <span className="auth-step-label">Code OTP</span>
         </div>
       </div>
 
@@ -478,10 +576,10 @@ export const RegisterPage: React.FC = () => {
               Confirmation{" "}
               <i className="fa-solid fa-paper-plane" style={{ color: "#F25C05", marginLeft: "6px" }} />
             </h1>
-            <p className="auth-subtitle">Étape 3 : Vérifiez vos informations et confirmez</p>
+            <p className="auth-subtitle">Étape 3 : Vérifiez vos informations avant validation</p>
           </div>
 
-          <form onSubmit={handleSubmit} className="auth-form">
+          <form onSubmit={handleSendOtp} className="auth-form">
             <input
               type="text"
               name="website"
@@ -596,10 +694,115 @@ export const RegisterPage: React.FC = () => {
                   cursor: agreed ? "pointer" : "not-allowed"
                 }}
               >
-                <span>{isSubmitting ? "Création en cours..." : "Confirmer mon compte"}</span>
+                <span>{isSubmitting ? "Envoi du code..." : "Recevoir le code par e-mail"}</span>
                 <i className="fa-solid fa-arrow-right" />
               </button>
             </div>
+          </form>
+        </div>
+      )}
+
+      {step === 4 && (
+        <div className="auth-slide-in">
+          <div className="auth-header">
+            <h1 className="auth-title">
+              Vérification Email{" "}
+              <i className="fa-solid fa-envelope-open-text" style={{ color: "#F25C05", marginLeft: "6px" }} />
+            </h1>
+            <p className="auth-subtitle">
+              Entrez le code à 6 chiffres envoyé à <strong>{email.trim()}</strong>
+            </p>
+          </div>
+
+          <form onSubmit={handleVerifyForm} className="auth-form">
+            <OtpInput
+              value={otp}
+              onChange={(val) => {
+                setOtp(val);
+                if (clientErrors.otp) setClientErrors((prev) => ({ ...prev, otp: "" }));
+              }}
+              onComplete={submitRegisterWithOtp}
+              hasError={Boolean(clientErrors.otp)}
+              disabled={isSubmitting}
+            />
+
+            {clientErrors.otp && (
+              <div
+                style={{
+                  marginTop: "12px",
+                  padding: "10px 14px",
+                  borderRadius: "12px",
+                  backgroundColor: "#FEF2F2",
+                  border: "1px solid #FECACA",
+                  color: "#B91C1C",
+                  fontSize: "0.8125rem",
+                  fontWeight: 700,
+                  display: "flex",
+                  alignItems: "center",
+                  gap: "8px"
+                }}
+              >
+                <i className="fa-solid fa-circle-exclamation" />
+                <span>{clientErrors.otp}</span>
+              </div>
+            )}
+
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                marginTop: "14px",
+                fontSize: "0.8125rem"
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  setStep(1);
+                  setOtp("");
+                  setClientErrors({});
+                }}
+                style={{
+                  background: "none",
+                  border: "none",
+                  color: "#6B7280",
+                  fontWeight: 700,
+                  cursor: "pointer"
+                }}
+              >
+                Modifier l'adresse email
+              </button>
+
+              <button
+                type="button"
+                disabled={cooldown > 0 || isSubmitting}
+                onClick={() => handleSendOtp()}
+                style={{
+                  background: "none",
+                  border: "none",
+                  color: cooldown > 0 ? "#9CA3AF" : "#F25C05",
+                  fontWeight: 700,
+                  cursor: cooldown > 0 ? "not-allowed" : "pointer"
+                }}
+              >
+                {cooldown > 0 ? `Renvoyer (${cooldown}s)` : "Renvoyer le code"}
+              </button>
+            </div>
+
+            <button
+              type="submit"
+              disabled={isSubmitting || otp.length < 6}
+              className="auth-action-btn"
+              style={{
+                marginTop: "1rem",
+                opacity: otp.length < 6 ? 0.6 : 1,
+                cursor: otp.length < 6 ? "not-allowed" : "pointer"
+              }}
+            >
+              <span>{isSubmitting ? "Création du compte..." : "Valider et créer mon compte"}</span>
+              <i className="fa-solid fa-check" />
+            </button>
           </form>
         </div>
       )}

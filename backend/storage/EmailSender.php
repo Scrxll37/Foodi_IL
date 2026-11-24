@@ -9,13 +9,13 @@ use PHPMailer\PHPMailer\SMTP;
 use PHPMailer\PHPMailer\Exception;
 
 if (!defined('SMTP_CONF')) {
-    $host = env('SMTP_HOST', env('MAIL_HOST', 'smtp.gmail.com'));
-    $port = (int) env('SMTP_PORT', env('MAIL_PORT', 587));
-    $user = env('SMTP_USER', env('MAIL_USERNAME', ''));
-    $pass = env('SMTP_PASS', env('MAIL_PASSWORD', ''));
-    $secure = env('SMTP_SECURE', env('MAIL_ENCRYPTION', 'tls'));
-    $from = env('SMTP_FROM', env('MAIL_FROM_ADDRESS', ''));
-    $name = env('SMTP_FROM_NAME', env('MAIL_FROM_NAME', 'Foodi'));
+    $host   = env('SMTP_HOST', env('MAIL_HOST', 'smtp.gmail.com'));
+    $port   = (int) env('SMTP_PORT', env('MAIL_PORT', 587));
+    $user   = trim((string) env('SMTP_USER', env('MAIL_USERNAME', '')));
+    $pass   = str_replace(' ', '', (string) env('SMTP_PASS', env('MAIL_PASSWORD', '')));
+    $secure = strtolower(trim((string) env('SMTP_SECURE', env('MAIL_ENCRYPTION', 'tls'))));
+    $from   = trim((string) env('SMTP_FROM', env('MAIL_FROM_ADDRESS', '')));
+    $name   = env('SMTP_FROM_NAME', env('MAIL_FROM_NAME', 'Foodi'));
 
     if (empty($from)) {
         $from = $user ?: 'noreply@foodi.com';
@@ -35,7 +35,9 @@ if (!defined('SMTP_CONF')) {
 class EmailSender {
     private $mail;
 
-    public function __construct() {
+
+    
+public function __construct() {
         $this->mail = new PHPMailer(true);
         try {
             $this->mail->isSMTP();
@@ -46,6 +48,13 @@ class EmailSender {
             $this->mail->SMTPSecure = (SMTP_CONF['secure'] === 'ssl' || SMTP_CONF['secure'] === 'tls') ? SMTP_CONF['secure'] : '';
             $this->mail->Port       = SMTP_CONF['port'];
             $this->mail->CharSet    = 'UTF-8';
+            $this->mail->SMTPOptions = [
+                'ssl' => [
+                    'verify_peer'       => false,
+                    'verify_peer_name'  => false,
+                    'allow_self_signed' => true,
+                ],
+            ];
             if (!empty(SMTP_CONF['from'])) {
                 $this->mail->setFrom(SMTP_CONF['from'], SMTP_CONF['name'] ?? 'Foodi');
                 $this->mail->addReplyTo(SMTP_CONF['from'], SMTP_CONF['name'] ?? 'Foodi');
@@ -53,6 +62,10 @@ class EmailSender {
         } catch (Exception $e) {
             error_log("PHPMailer initialization error: " . $e->getMessage());
         }
+    }
+
+    public function getLastError(): string {
+        return $this->mail->ErrorInfo ?? '';
     }
 
     private function getEmailHeader() {

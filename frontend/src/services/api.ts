@@ -93,6 +93,7 @@ export async function apiFetch<T>(endpoint: string, options?: RequestInit): Prom
     headers: {
       "Accept": "application/json",
       "Content-Type": "application/json",
+      "X-Device-Fingerprint": getDeviceFingerprint(),
       ...(options?.headers || {}),
     },
     ...options,
@@ -100,10 +101,39 @@ export async function apiFetch<T>(endpoint: string, options?: RequestInit): Prom
 
   if (!response.ok) {
     const errorBody = await response.json().catch(() => ({}));
-    throw new Error(errorBody.message || `API error ${response.status}: ${response.statusText}`);
+    const firstFieldError = errorBody?.errors
+      ? Object.values(errorBody.errors).flat()[0]
+      : null;
+    const err: any = new Error(
+      (firstFieldError as string) ||
+        errorBody.message ||
+        `API error ${response.status}: ${response.statusText}`
+    );
+    err.status = response.status;
+    err.locked = Boolean(errorBody.locked);
+    err.requires_otp = Boolean(errorBody.requires_otp);
+    err.email = errorBody.email;
+    throw err;
   }
 
   return response.json();
+}
+
+
+export function getDeviceFingerprint(): string {
+  if (typeof window === "undefined") return "server";
+  const raw = [
+    navigator.userAgent,
+    navigator.language,
+    `${screen.width}x${screen.height}x${screen.colorDepth}`,
+    Intl.DateTimeFormat().resolvedOptions().timeZone,
+  ].join("|");
+  let hash = 0;
+  for (let i = 0; i < raw.length; i++) {
+    hash = (hash << 5) - hash + raw.charCodeAt(i);
+    hash |= 0;
+  }
+  return `fp_${Math.abs(hash).toString(16)}`;
 }
 
 export async function fetchTarifs(): Promise<PlatformTarifs> {
@@ -503,8 +533,9 @@ export async function apiLogin(payload: {
   email?: string;
   phone?: string;
   password?: string;
-}): Promise<AuthResponse> {
-  return apiFetch<AuthResponse>("/auth/login", {
+  otp_code?: string;
+}): Promise<AuthResponse & { requires_otp?: boolean; email?: string }> {
+  return apiFetch("/auth/login", {
     method: "POST",
     body: JSON.stringify(payload),
   });
@@ -515,6 +546,7 @@ export async function apiRegister(payload: {
   email: string;
   phone?: string;
   password?: string;
+  code?: string;
 }): Promise<AuthResponse> {
   return apiFetch<AuthResponse>("/auth/register", {
     method: "POST",
@@ -522,6 +554,51 @@ export async function apiRegister(payload: {
   });
 }
 
+export async function apiForgotPassword(email: string): Promise<{ success: boolean; message: string }> {
+  return apiFetch("/auth/forgot-password", {
+    method: "POST",
+    body: JSON.stringify({ email }),
+  });
+}
+
+export async function apiResetPassword(payload: {
+  email: string;
+  token: string;
+  password: string;
+}): Promise<{ success: boolean; message: string }> {
+  return apiFetch("/auth/reset-password", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function apiSendEmailOtp(payload: {
+  email?: string;
+  new_email?: string;
+  user_id?: string | number;
+  name?: string;
+  type?: "register" | "email_change" | "login";
+}): Promise<{ success: boolean; message?: string }> {
+  return apiFetch<{ success: boolean; message?: string }>("/auth/email/send-otp", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function apiVerifyEmailOtp(payload: {
+  email?: string;
+  new_email?: string;
+  user_id?: string | number;
+  current_email?: string;
+  code: string;
+}): Promise<{ success: boolean; message?: string; user?: UserProfile }> {
+  return apiFetch<{ success: boolean; message?: string; user?: UserProfile }>("/auth/email/verify-otp", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+ 
 export async function apiGetProfile(id?: string | number): Promise<{ success: boolean; user: UserProfile }> {
   const qs = id ? `?id=${encodeURIComponent(id)}` : "";
   return apiFetch<{ success: boolean; user: UserProfile }>(`/auth/me${qs}`);
@@ -723,6 +800,8 @@ export async function createMenuItemApi(
   memoryCache.delete(`restaurant_${restaurantId}`);
   return res.data || res.item || res;
 }
+
+
 
 export async function updateMenuItemApi(
   restaurantId: string | number,

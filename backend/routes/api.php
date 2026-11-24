@@ -64,6 +64,8 @@ Route::post('/auth/email/verify-otp', [AuthController::class, 'verifyEmailOtp'])
 Route::post('/auth/send-otp', [AuthController::class, 'sendEmailOtp']);
 Route::post('/auth/verify-otp', [AuthController::class, 'verifyEmailOtp']);
 Route::post('/auth/change-password', [AuthController::class, 'changePassword']);
+Route::post('/auth/forgot-password', [AuthController::class, 'sendPasswordResetLink']);
+Route::post('/auth/reset-password', [AuthController::class, 'resetPasswordWithToken']);
 
 Route::get('/notifications', [NotificationController::class, 'index']);
 Route::post('/notifications/read', [NotificationController::class, 'markRead']);

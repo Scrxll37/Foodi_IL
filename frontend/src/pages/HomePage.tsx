@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import {
   Search,
   Star,
@@ -16,6 +16,7 @@ import {
 import { HomeHeader } from "../components/HomeHeader";
 import { SearchOverlay } from "../components/SearchOverlay";
 import { MobileBottomNav } from "../components/MobileBottomNav";
+
 import { Footer } from "../components/Footer";
 import { Loader } from "../components/Loader";
 import { RestaurantCard, getRealRating } from "../components/RestaurantCard";
@@ -251,6 +252,21 @@ const SECTION_INFOS: Record<string, SectionInfoModalData> = {
 
 export const HomePage: React.FC = () => {
   const { address, user } = useApp();
+
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [lockAlert, setLockAlert] = useState<boolean>(
+    () => searchParams.get("locked") === "register"
+  );
+
+  useEffect(() => {
+    if (searchParams.get("locked") === "register") {
+      setLockAlert(true);
+      const next = new URLSearchParams(searchParams);
+      next.delete("locked");
+      setSearchParams(next, { replace: true });
+    }
+  }, [searchParams, setSearchParams]);
+
   const userLat = address?.lat || 30.4278;
   const userLng = address?.lng || -9.5981;
 
@@ -502,7 +518,31 @@ export const HomePage: React.FC = () => {
 
   return (
     <div className="home-root">
-      <HomeHeader />
+<HomeHeader />
+
+      {lockAlert && (
+        <div className="bg-[#FEF2F2] border-b border-[#FECACA] px-4 py-3">
+          <div className="max-w-[1380px] mx-auto flex items-center justify-between gap-3 text-xs">
+            <div className="flex items-center gap-2.5 text-[#991B1B]">
+              <span className="w-6 h-6 rounded-full bg-[#EF4444] text-white flex items-center justify-center shrink-0 text-xs font-black">
+                !
+              </span>
+              <span className="font-bold">
+                Trop de tentatives de vérification incorrectes. Création de compte temporairement bloquée — veuillez réessayer plus tard (10 minutes).
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setLockAlert(false)}
+              className="text-[#991B1B] hover:text-[#7F1D1D] p-1 cursor-pointer shrink-0"
+              aria-label="Fermer"
+            >
+              <X size={16} />
+            </button>
+          </div>
+        </div>
+      )}
+
 
       {!isProfileSet && (
         <div className="bg-[#FFF3EA] border-b border-[#FF5A00]/25 px-4 py-3">
