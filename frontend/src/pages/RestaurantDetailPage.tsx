@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from "react";
+import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import {
   Star,
@@ -15,17 +15,22 @@ import {
   ThumbsUp,
   Store,
   Search,
-  MessageSquareQuote
+  MessageSquareQuote,
+  AlertCircle,
+  Loader2
 } from "lucide-react";
 import { HomeHeader } from "../components/HomeHeader";
 import { MobileBottomNav } from "../components/MobileBottomNav";
 import { DishModal } from "../components/DishModal";
 import { Footer } from "../components/Footer";
-import { Loader } from "../components/Loader";
 import { getRealRating } from "../components/RestaurantCard";
 import { fetchRestaurant, getStoredRestaurant } from "../services/api";
 import { Restaurant, Dish } from "../types";
 import { useApp } from "../context/AppContext";
+
+const MAX_QTY_PER_DISH = 10;
+const MAX_DISTINCT_ITEMS_PER_RESTAURANT = 10;
+const SLUG_REGEX = /^[a-z0-9-]+$/i;
 
 const getDishFallbackDescription = (dishName: string, categoryName: string): string => {
   const d = dishName.toLowerCase();
@@ -63,11 +68,17 @@ const getDishFallbackDescription = (dishName: string, categoryName: string): str
 export const RestaurantDetailPage: React.FC = () => {
   const { slug } = useParams<{ slug: string }>();
   const navigate = useNavigate();
-  const { addToCart, user, favorites, toggleFavorite } = useApp();
+  const { cart, addToCart, user, favorites, toggleFavorite } = useApp();
+
+  const safeSlug = useMemo(() => {
+    if (!slug) return "";
+    const trimmed = slug.trim();
+    return SLUG_REGEX.test(trimmed) ? trimmed : "";
+  }, [slug]);
 
   const [restaurant, setRestaurant] = useState<Restaurant | null>(() => {
-    if (slug) {
-      const cached = getStoredRestaurant(slug);
+    if (safeSlug) {
+      const cached = getStoredRestaurant(safeSlug);
       if (cached && Array.isArray(cached.categories) && cached.categories.length > 0) {
         return cached;
       }
@@ -75,21 +86,24 @@ export const RestaurantDetailPage: React.FC = () => {
     return null;
   });
 
-  const [pageLoading, setPageLoading] = useState<boolean>(true);
-  const [isCategoryLoading, setIsCategoryLoading] = useState<boolean>(false);
+  const [pageLoading, setPageLoading] = useState<boolean>(() => !restaurant);
   const [activeCategoryId, setActiveCategoryId] = useState<string>("all");
   const [dishSearch, setDishSearch] = useState<string>("");
   const [selectedDish, setSelectedDish] = useState<Dish | null>(null);
   const [isInfoModalOpen, setIsInfoModalOpen] = useState(false);
   const [coverFailed, setCoverFailed] = useState(false);
   const [logoFailed, setLogoFailed] = useState(false);
+  const [cartLimitError, setCartLimitError] = useState<string>("");
+
+  const menuTopRef = useRef<HTMLDivElement | null>(null);
+  const lastAddTimestampRef = useRef<number>(0);
 
   const loadRestaurantData = useCallback(() => {
-    if (!slug) {
+    if (!safeSlug) {
       setPageLoading(false);
       return;
     }
-    fetchRestaurant(slug)
+    fetchRestaurant(safeSlug)
       .then((data) => {
         if (data && data.name) {
           setRestaurant(data);
@@ -97,19 +111,46 @@ export const RestaurantDetailPage: React.FC = () => {
           setLogoFailed(false);
         }
       })
-      .catch((err) => {
-        console.warn("Could not load restaurant:", err);
+      .catch(() => {
+        // Keep cached data if backend is unreachable
       })
       .finally(() => {
         setPageLoading(false);
       });
-  }, [slug]);
+  }, [safeSlug]);
 
   useEffect(() => {
     loadRestaurantData();
     window.addEventListener("focus", loadRestaurantData);
     return () => window.removeEventListener("focus", loadRestaurantData);
   }, [loadRestaurantData]);
+
+  // Auto-dismiss cart limit alert after 4 seconds
+  useEffect(() => {
+    if (!cartLimitError) return;
+    const timer = setTimeout(() => setCartLimitError(""), 4000);
+    return () => clearTimeout(timer);
+  }, [cartLimitError]);
+
+  // Cart items belonging to this restaurant
+  const restaurantCartItems = useMemo(() => {
+    if (!restaurant || !Array.isArray(cart)) return [];
+    return cart.filter((item) => String(item.restaurantId) === String(restaurant.id));
+  }, [cart, restaurant]);
+
+  // Quantity per dishId in the cart for this restaurant
+  const dishQuantityMap = useMemo(() => {
+    const map: Record<string, number> = {};
+    restaurantCartItems.forEach((item) => {
+      const key = String(item.dishId);
+      map[key] = (map[key] || 0) + Number(item.quantity || 1);
+    });
+    return map;
+  }, [restaurantCartItems]);
+
+  const distinctRestaurantItemsCount = useMemo(() => {
+    return Object.keys(dishQuantityMap).length;
+  }, [dishQuantityMap]);
 
   // Real DB rating & review count from `reviews` table
   const { value: realRating, count: verifiedReviewCount } = useMemo(
@@ -146,48 +187,80 @@ export const RestaurantDetailPage: React.FC = () => {
   const isClosed = restaurant?.isOpen === false;
 
   const handleDishClick = (dish: Dish, source?: HTMLElement | null) => {
-    if (isClosed || dish.isAvailable === false) return;
+    if (isClosed || dish.isAvailable === false || !restaurant) return;
+
+    // Anti-spam throttle (200ms)
+    const now = Date.now();
+    if (now - lastAddTimestampRef.current < 200) return;
+    lastAddTimestampRef.current = now;
+
     if (!user.isLoggedIn) {
       navigate(`/login?redirect=${encodeURIComponent(window.location.pathname)}`);
       return;
     }
-    if (!restaurant) return;
+
+    const dishKey = String(dish.id);
+    const currentDishQty = dishQuantityMap[dishKey] || 0;
+    const isNewDistinctItem = currentDishQty === 0;
+
+    // Rule 1: Max 10 distinct items per restaurant
+    if (isNewDistinctItem && distinctRestaurantItemsCount >= MAX_DISTINCT_ITEMS_PER_RESTAURANT) {
+      setCartLimitError(
+        `Limite atteinte : vous ne pouvez pas ajouter plus de ${MAX_DISTINCT_ITEMS_PER_RESTAURANT} articles différents pour ce restaurant.`
+      );
+      return;
+    }
+
+    // Rule 2: Max 10 quantity per item
+    if (currentDishQty >= MAX_QTY_PER_DISH) {
+      setCartLimitError(
+        `Quantité maximale atteinte : maximum ${MAX_QTY_PER_DISH} unités par article.`
+      );
+      return;
+    }
+
+    setCartLimitError("");
+
     if (dish.hasOptions) {
       setSelectedDish(dish);
-    } else {
-      const effectivePrice =
-        dish.promoPrice && dish.promoPrice > 0 ? dish.promoPrice : dish.price;
-      addToCart(
-        {
-          dishId: dish.id,
-          restaurantId: restaurant.id,
-          restaurantName: restaurant.name,
-          name: dish.name,
-          price: effectivePrice,
-          image: dish.image,
-          quantity: 1
-        },
-        source
-      );
+      return;
     }
+
+    const rawPrice =
+      dish.promoPrice && Number(dish.promoPrice) > 0
+        ? Number(dish.promoPrice)
+        : Number(dish.price);
+    const safePrice = Number.isFinite(rawPrice) && rawPrice >= 0 ? rawPrice : 0;
+
+    addToCart(
+      {
+        dishId: dish.id,
+        restaurantId: restaurant.id,
+        restaurantName: restaurant.name,
+        name: dish.name,
+        price: safePrice,
+        image: dish.image,
+        quantity: 1
+      },
+      source
+    );
   };
 
   const scrollToCategory = (catId: string) => {
-    setIsCategoryLoading(true);
     setActiveCategoryId(catId);
     setDishSearch("");
-    setTimeout(() => {
-      setIsCategoryLoading(false);
-    }, 150);
 
-    if (catId === "all" || catId === "promotions") {
-      window.scrollTo({ top: 380, behavior: "smooth" });
-      return;
-    }
-    const element = document.getElementById(`cat-${catId}`);
-    if (element) {
-      element.scrollIntoView({ behavior: "smooth", block: "start" });
-    }
+    requestAnimationFrame(() => {
+      if (menuTopRef.current) {
+        const headerOffset = window.innerWidth < 1024 ? 132 : 96;
+        const elementTop =
+          menuTopRef.current.getBoundingClientRect().top + window.scrollY - headerOffset;
+        window.scrollTo({
+          top: Math.max(0, elementTop),
+          behavior: "smooth"
+        });
+      }
+    });
   };
 
   const isFav = useMemo(() => {
@@ -227,8 +300,18 @@ export const RestaurantDetailPage: React.FC = () => {
       .filter((cat) => cat.dishes.length > 0);
   }, [restaurant, activeCategoryId, promoDishes, dishSearch]);
 
+  // Simple, fast loading screen
   if (pageLoading && !restaurant) {
-    return <Loader fullScreen message="Chargement du restaurant et de la carte..." />;
+    return (
+      <div className="min-h-screen bg-[#FAF8F5] flex flex-col justify-between">
+        <HomeHeader showBackButton />
+        <div className="flex-1 flex flex-col items-center justify-center gap-3 px-4 py-20">
+          <Loader2 className="w-8 h-8 text-[#FF5A00] animate-spin" />
+          <p className="text-xs font-bold text-[#7A8194]">Chargement du menu...</p>
+        </div>
+        <Footer />
+      </div>
+    );
   }
 
   if (!restaurant || !restaurant.id || !Array.isArray(restaurant.categories)) {
@@ -263,10 +346,10 @@ export const RestaurantDetailPage: React.FC = () => {
       <div>
         <HomeHeader showBackButton />
 
-        <main className="max-w-[1380px] mx-auto px-0 sm:px-6 pt-0 sm:pt-4 space-y-6 pb-20 md:pb-16">
+        <main className="max-w-[1380px] mx-auto px-0 sm:px-6 pt-0 sm:pt-4 space-y-5 sm:space-y-6 pb-24 md:pb-16">
           {/* Restaurant Hero Banner */}
           <div className="relative rounded-none sm:rounded-3xl overflow-hidden shadow-lg border-b sm:border border-[#0B1020]/8 bg-[#0B1020]">
-            <div className="relative w-full h-64 sm:h-80 md:h-96 overflow-hidden">
+            <div className="relative w-full h-56 sm:h-72 md:h-88 overflow-hidden">
               {restaurant.cover && !coverFailed ? (
                 <>
                   <img
@@ -292,7 +375,7 @@ export const RestaurantDetailPage: React.FC = () => {
               <div className="absolute inset-x-0 top-0 h-24 bg-gradient-to-b from-black/70 via-black/30 to-transparent z-20 pointer-events-none" />
               <div className="absolute inset-x-0 bottom-0 h-36 bg-gradient-to-t from-black/90 via-black/50 to-transparent z-20 pointer-events-none" />
 
-              <div className="absolute top-4 right-4 flex items-center gap-1.5 bg-white/95 backdrop-blur-md p-1 rounded-full shadow-md border border-white/60 z-30">
+              <div className="absolute top-3.5 right-3.5 sm:top-4 sm:right-4 flex items-center gap-1.5 bg-white/95 backdrop-blur-md p-1 rounded-full shadow-md border border-white/60 z-30">
                 <button
                   type="button"
                   onClick={() => setIsInfoModalOpen(true)}
@@ -319,10 +402,10 @@ export const RestaurantDetailPage: React.FC = () => {
               </div>
 
               <div className="absolute bottom-3.5 left-3.5 right-3.5 sm:left-6 sm:right-6 sm:bottom-5 flex items-end justify-between gap-3.5 z-20">
-                <div className="flex items-end gap-3.5 min-w-0 flex-1">
+                <div className="flex items-end gap-3 sm:gap-3.5 min-w-0 flex-1">
                   <div
                     onClick={() => setIsInfoModalOpen(true)}
-                    className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-white p-1.5 shadow-2xl border-2 border-white shrink-0 flex items-center justify-center overflow-hidden transition-transform hover:scale-105 cursor-pointer"
+                    className="w-14 h-14 sm:w-20 sm:h-20 rounded-2xl bg-white p-1.5 shadow-2xl border-2 border-white shrink-0 flex items-center justify-center overflow-hidden transition-transform hover:scale-105 cursor-pointer"
                     title="En savoir plus sur le restaurant"
                   >
                     {restaurant.logo && !logoFailed ? (
@@ -342,10 +425,10 @@ export const RestaurantDetailPage: React.FC = () => {
                   <div className="text-white pb-0.5 min-w-0 flex-1">
                     <div
                       onClick={() => setIsInfoModalOpen(true)}
-                      className="flex items-center gap-1.5 group cursor-pointer w-fit hover:opacity-95 transition-opacity"
+                      className="flex items-center gap-1.5 group cursor-pointer w-fit max-w-full hover:opacity-95 transition-opacity"
                       title="Voir les détails et avis vérifiés"
                     >
-                      <h1 className="text-xl sm:text-2xl md:text-3xl font-black tracking-tight leading-tight text-white drop-shadow-md truncate">
+                      <h1 className="text-lg sm:text-2xl md:text-3xl font-black tracking-tight leading-tight text-white drop-shadow-md truncate">
                         {restaurant.name}
                       </h1>
                       <ChevronRight className="w-4 h-4 sm:w-5 sm:h-5 text-white/90 drop-shadow-md shrink-0 group-hover:translate-x-1 transition-transform" />
@@ -375,7 +458,7 @@ export const RestaurantDetailPage: React.FC = () => {
                             </span>
                           )}
                           <span className="text-white/80 font-normal text-[11px] sm:text-xs">
-                            • {verifiedReviewCount.toLocaleString()} avis
+                            - {verifiedReviewCount.toLocaleString()} avis
                           </span>
                         </button>
                       ) : (
@@ -441,20 +524,37 @@ export const RestaurantDetailPage: React.FC = () => {
             </div>
           )}
 
+          {/* Cart Limit Toast / Banner */}
+          {cartLimitError && (
+            <div className="mx-3 sm:mx-0 p-3.5 rounded-2xl bg-amber-50 border border-amber-300 text-amber-900 text-xs font-bold flex items-center justify-between gap-3 shadow-xs">
+              <div className="flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+                <span>{cartLimitError}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCartLimitError("")}
+                className="text-amber-700 hover:text-amber-950 p-1 cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
           {/* Mobile Info Bar */}
           <div className="px-3 sm:px-0 lg:hidden">
-            <div className="bg-white rounded-2xl sm:rounded-3xl p-3 sm:p-4 border border-[#0B1020]/8 shadow-xs flex items-center justify-between gap-2.5">
+            <div className="bg-white rounded-2xl sm:rounded-3xl p-3 sm:p-4 border border-[#0B1020]/8 shadow-xs flex items-center justify-between gap-2.5 flex-wrap">
               <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
-                <div className="flex items-center gap-1.5 bg-[#FAF8F5] px-3 py-1.5 rounded-xl border border-[#0B1020]/6 text-[#0F172A]">
-                  <Clock className="w-4 h-4 text-[#FF5A00] shrink-0" />
-                  <span className="text-xs sm:text-sm font-extrabold tracking-tight">
+                <div className="flex items-center gap-1.5 bg-[#FAF8F5] px-2.5 sm:px-3 py-1.5 rounded-xl border border-[#0B1020]/6 text-[#0F172A]">
+                  <Clock className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#FF5A00] shrink-0" />
+                  <span className="text-xs font-extrabold tracking-tight">
                     {restaurant.avgPrepMinutes || 20}-{(restaurant.avgPrepMinutes || 20) + 15} min
                   </span>
                 </div>
 
-                <div className="flex items-center gap-1.5 bg-[#FAF8F5] px-3 py-1.5 rounded-xl border border-[#0B1020]/6 text-[#0F172A]">
-                  <Bike className="w-4 h-4 text-[#FF5A00] shrink-0" />
-                  <span className="text-xs sm:text-sm font-extrabold tracking-tight">
+                <div className="flex items-center gap-1.5 bg-[#FAF8F5] px-2.5 sm:px-3 py-1.5 rounded-xl border border-[#0B1020]/6 text-[#0F172A]">
+                  <Bike className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#FF5A00] shrink-0" />
+                  <span className="text-xs font-extrabold tracking-tight">
                     {restaurant.deliveryFee === 0
                       ? "Livraison gratuite"
                       : `${restaurant.deliveryFee} DH`}
@@ -462,7 +562,7 @@ export const RestaurantDetailPage: React.FC = () => {
                 </div>
 
                 {restaurant.promoLabel && (
-                  <div className="flex items-center gap-1.5 bg-[#FFF3EA] text-[#FF5A00] px-3 py-1.5 rounded-xl text-xs font-black">
+                  <div className="flex items-center gap-1.5 bg-[#FFF3EA] text-[#FF5A00] px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-black">
                     <Flame className="w-3.5 h-3.5 shrink-0" />
                     <span>{restaurant.promoLabel}</span>
                   </div>
@@ -529,11 +629,21 @@ export const RestaurantDetailPage: React.FC = () => {
           </div>
 
           {/* Menu Grid */}
-          <div className="grid grid-cols-1 lg:grid-cols-4 gap-6 items-start px-3 sm:px-0">
+          <div
+            ref={menuTopRef}
+            className="grid grid-cols-1 lg:grid-cols-4 gap-6 items-start px-3 sm:px-0"
+          >
             <aside className="hidden lg:block lg:col-span-1 sticky top-24 space-y-2">
               <div className="p-4 rounded-3xl bg-white border border-[#0B1020]/8 shadow-xs space-y-1.5">
-                <div className="px-3 py-1.5 text-xs font-black uppercase text-[#7A8194] tracking-wider">
-                  Menu du Restaurant
+                <div className="px-3 py-1.5 flex items-center justify-between">
+                  <span className="text-xs font-black uppercase text-[#7A8194] tracking-wider">
+                    Menu du Restaurant
+                  </span>
+                  {distinctRestaurantItemsCount > 0 && (
+                    <span className="text-[10px] font-extrabold text-[#FF5A00] bg-[#FFF3EA] px-2 py-0.5 rounded-full">
+                      {distinctRestaurantItemsCount}/{MAX_DISTINCT_ITEMS_PER_RESTAURANT}
+                    </span>
+                  )}
                 </div>
 
                 <button
@@ -597,7 +707,7 @@ export const RestaurantDetailPage: React.FC = () => {
                           : "text-[#3B4256] hover:bg-[#FAF8F5] border border-transparent"
                       }`}
                     >
-                      <div className="flex items-center justify-between w-full">
+                      <div className="flex items-center justify-between w-full gap-2">
                         <span className="truncate">{cat.name}</span>
                         <span
                           className={`text-[11px] px-2 py-0.5 rounded-full font-black shrink-0 ${
@@ -615,16 +725,13 @@ export const RestaurantDetailPage: React.FC = () => {
               </div>
             </aside>
 
-            <div
-              className={`lg:col-span-3 space-y-6 transition-opacity duration-200 ${
-                isCategoryLoading ? "opacity-50 pointer-events-none" : "opacity-100"
-              }`}
-            >
+            <div className="lg:col-span-3 space-y-6">
               {/* In-menu Search Bar */}
               <div className="relative">
                 <Search className="w-4 h-4 text-[#7A8194] absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="text"
+                  maxLength={80}
                   value={dishSearch}
                   onChange={(e) => setDishSearch(e.target.value)}
                   placeholder={`Rechercher un plat chez ${restaurant.name}...`}
@@ -659,7 +766,7 @@ export const RestaurantDetailPage: React.FC = () => {
                   >
                     <div className="flex flex-col pb-2.5 border-b border-[#0B1020]/8">
                       <div className="flex items-center justify-between">
-                        <h2 className="text-xl font-black text-[#0B1020] flex items-center gap-2">
+                        <h2 className="text-lg sm:text-xl font-black text-[#0B1020] flex items-center gap-2">
                           <span>{category.name}</span>
                           <span className="text-xs font-bold text-[#7A8194] bg-white px-2.5 py-0.5 rounded-full border border-[#0B1020]/10">
                             {category.dishes.length}
@@ -668,22 +775,28 @@ export const RestaurantDetailPage: React.FC = () => {
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 sm:gap-4">
                       {category.dishes.map((dish) => {
                         const isSoldOut = dish.isAvailable === false;
-                        const disabled = isClosed || isSoldOut;
+                        const currentQty = dishQuantityMap[String(dish.id)] || 0;
+                        const isMaxQty = currentQty >= MAX_QTY_PER_DISH;
+                        const isMaxDistinct =
+                          currentQty === 0 &&
+                          distinctRestaurantItemsCount >= MAX_DISTINCT_ITEMS_PER_RESTAURANT;
+                        const disabled = isClosed || isSoldOut || isMaxQty || isMaxDistinct;
                         const hasPromo = Boolean(dish.promoPrice && dish.promoPrice > 0);
+
                         return (
                           <div
                             key={dish.id}
                             onClick={() => handleDishClick(dish)}
-                            className={`p-4 rounded-2xl bg-white border border-[#0B1020]/8 transition-all flex gap-4 group ${
+                            className={`p-3.5 sm:p-4 rounded-2xl bg-white border border-[#0B1020]/8 transition-all flex gap-3.5 sm:gap-4 group ${
                               disabled
-                                ? "opacity-60 cursor-not-allowed"
+                                ? "opacity-65 cursor-not-allowed"
                                 : "hover:border-[#FF5A00]/40 hover:shadow-md cursor-pointer"
                             }`}
                           >
-                            <div className="flex-1 flex flex-col justify-between">
+                            <div className="flex-1 min-w-0 flex flex-col justify-between">
                               <div>
                                 <div className="flex items-center gap-2 flex-wrap">
                                   <h3 className="font-extrabold text-sm text-[#0B1020] group-hover:text-[#FF5A00] transition-colors">
@@ -708,8 +821,8 @@ export const RestaurantDetailPage: React.FC = () => {
                                 </p>
                               </div>
 
-                              <div className="flex items-center justify-between pt-3 mt-2">
-                                <div className="flex items-center gap-2">
+                              <div className="flex items-center justify-between pt-3 mt-2 gap-2">
+                                <div className="flex items-center gap-2 flex-wrap">
                                   <span className="text-sm font-black text-[#0B1020]">
                                     {hasPromo ? dish.promoPrice : dish.price} MAD
                                   </span>
@@ -718,29 +831,50 @@ export const RestaurantDetailPage: React.FC = () => {
                                       {dish.price} MAD
                                     </span>
                                   )}
+                                  {currentQty > 0 && (
+                                    <span className="text-[10px] font-black text-[#FF5A00] bg-[#FFF3EA] px-2 py-0.5 rounded-full">
+                                      {currentQty}/{MAX_QTY_PER_DISH}
+                                    </span>
+                                  )}
                                 </div>
 
-                                {!disabled && (
+                                {!isClosed && !isSoldOut && (
                                   <button
                                     type="button"
+                                    disabled={isMaxQty || isMaxDistinct}
                                     onClick={(e) => {
                                       e.stopPropagation();
                                       handleDishClick(dish, e.currentTarget);
                                     }}
-                                    className="w-8 h-8 rounded-xl bg-[#FFF3EA] text-[#FF5A00] hover:bg-[#FF5A00] hover:text-white flex items-center justify-center transition-colors shadow-2xs cursor-pointer"
-                                    title="Ajouter au panier"
+                                    className={`h-8 px-2.5 rounded-xl flex items-center justify-center transition-colors shadow-2xs shrink-0 ${
+                                      isMaxQty || isMaxDistinct
+                                        ? "bg-neutral-100 text-neutral-400 cursor-not-allowed text-[10px] font-black"
+                                        : "w-8 px-0 bg-[#FFF3EA] text-[#FF5A00] hover:bg-[#FF5A00] hover:text-white cursor-pointer"
+                                    }`}
+                                    title={
+                                      isMaxQty
+                                        ? "Quantité maximale atteinte (10)"
+                                        : isMaxDistinct
+                                        ? "Maximum 10 articles par restaurant"
+                                        : "Ajouter au panier"
+                                    }
                                   >
-                                    <Plus className="w-4 h-4" />
+                                    {isMaxQty ? (
+                                      <span>Max 10</span>
+                                    ) : (
+                                      <Plus className="w-4 h-4" />
+                                    )}
                                   </button>
                                 )}
                               </div>
                             </div>
 
-                            <div className="w-24 h-24 rounded-xl overflow-hidden bg-[#FAF8F5] shrink-0 border border-[#0B1020]/5 flex items-center justify-center">
+                            <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-xl overflow-hidden bg-[#FAF8F5] shrink-0 border border-[#0B1020]/5 flex items-center justify-center">
                               {dish.image ? (
                                 <img
                                   src={dish.image}
                                   alt={dish.name}
+                                  loading="lazy"
                                   className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                                   onError={(e) => {
                                     (e.currentTarget as HTMLImageElement).style.display = "none";
@@ -770,7 +904,7 @@ export const RestaurantDetailPage: React.FC = () => {
       {isInfoModalOpen && (
         <div className="conflict-modal-overlay" onClick={() => setIsInfoModalOpen(false)}>
           <div
-            className="bg-white rounded-3xl max-w-lg w-full p-6 sm:p-8 shadow-2xl relative animate-in zoom-in-95 duration-200 space-y-5 max-h-[85vh] overflow-y-auto"
+            className="bg-white rounded-3xl max-w-lg w-full mx-3 p-5 sm:p-8 shadow-2xl relative animate-in zoom-in-95 duration-200 space-y-5 max-h-[85vh] overflow-y-auto"
             onClick={(e) => e.stopPropagation()}
           >
             <button
@@ -782,7 +916,7 @@ export const RestaurantDetailPage: React.FC = () => {
             </button>
 
             <div className="flex items-center gap-4">
-              <div className="w-16 h-16 rounded-2xl bg-white p-1 border border-neutral-200 shadow-sm shrink-0 flex items-center justify-center">
+              <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-white p-1 border border-neutral-200 shadow-sm shrink-0 flex items-center justify-center">
                 {restaurant.logo && !logoFailed ? (
                   <img
                     src={restaurant.logo}
@@ -796,8 +930,10 @@ export const RestaurantDetailPage: React.FC = () => {
                 )}
               </div>
 
-              <div>
-                <h3 className="text-xl font-black text-[#0B1020]">{restaurant.name}</h3>
+              <div className="min-w-0">
+                <h3 className="text-lg sm:text-xl font-black text-[#0B1020] truncate">
+                  {restaurant.name}
+                </h3>
                 <p className="text-xs text-[#64748B] mt-0.5">
                   {restaurant.cuisine}
                   {restaurant.neighborhood ? ` • ${restaurant.neighborhood}, Agadir` : ""}
@@ -805,7 +941,7 @@ export const RestaurantDetailPage: React.FC = () => {
                 {restaurant.address && (
                   <p className="text-[11px] text-[#7A8194] mt-0.5">{restaurant.address}</p>
                 )}
-                <div className="flex items-center gap-2 mt-2 text-xs font-bold text-[#0F172A]">
+                <div className="flex items-center gap-2 mt-2 text-xs font-bold text-[#0F172A] flex-wrap">
                   <Clock className="w-3.5 h-3.5 text-[#FF5A00]" />
                   <span>
                     {restaurant.avgPrepMinutes || 20}-{(restaurant.avgPrepMinutes || 20) + 15} min

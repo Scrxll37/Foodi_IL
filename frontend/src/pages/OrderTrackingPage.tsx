@@ -26,7 +26,7 @@ type LatLng = [number, number];
 
 // Agadir geographic bounding box & zoom limits
 const AGADIR_BOUNDS: L.LatLngBoundsExpression = [
-  [30.30, -9.72], // South-West (Ait Melloul / Coast)
+  [30.30, -9.82], // South-West (Ait Melloul / Coast)
   [30.55, -9.42]  // North-East (Anza / Drarga)
 ];
 

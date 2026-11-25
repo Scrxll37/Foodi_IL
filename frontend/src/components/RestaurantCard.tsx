@@ -174,9 +174,11 @@ export const RestaurantCard: React.FC<RestaurantCardProps> = ({
             </span>
           </div>
 
-          <div className="font-extrabold text-[#12A150]">
+          <div className="font-extrabold text-[#d9690d]">
             {Number(res.deliveryFee) === 0
-              ? "Livraison gratuite"
+              ?  <div className="font-extrabold text-[#12A150]">
+                0 DH
+                </div>
               : `${res.deliveryFee} DH`}
           </div>
         </div>
