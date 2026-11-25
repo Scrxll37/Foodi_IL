@@ -8,6 +8,7 @@ use App\Http\Controllers\Api\RestaurantController;
 use App\Http\Controllers\Api\CustomerAddressController;
 use App\Http\Controllers\Api\OrderController;
 use App\Http\Controllers\Api\PartnerApplicationController;
+use App\Http\Controllers\Api\RestaurantReportController;
 use App\Http\Controllers\Api\DriverDispatchController;
 use App\Models\PlatformSetting;
 use App\Models\Restaurant;
@@ -38,6 +39,8 @@ Route::get('/meals/budget', [RestaurantController::class, 'budgetMeals']);
 Route::get('/restaurants', [RestaurantController::class, 'index']);
 Route::get('/restaurants/{idOrSlug}', [RestaurantController::class, 'show']);
 Route::post('/restaurants/update', [RestaurantController::class, 'update']);
+Route::post('/restaurant/reports/statistics-pdf', [RestaurantReportController::class, 'exportStatisticsPdf']);
+Route::post('/restaurant/reports/receipt-pdf', [RestaurantReportController::class, 'exportReceiptPdf']);
 Route::match(['post', 'put', 'patch'], '/restaurants/{id}', [RestaurantController::class, 'update']);
 
 

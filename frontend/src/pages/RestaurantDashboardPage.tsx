@@ -5,13 +5,13 @@ import {
   ArrowUpRight,
   Award,
   BarChart3,
-  Bike,
   Building2,
   Check,
   CheckCircle2,
   ChefHat,
   Clock,
   DollarSign,
+  Download,
   Edit3,
   Eye,
   EyeOff,
@@ -96,6 +96,7 @@ export const RestaurantDashboardPage: React.FC = () => {
 
   const [selectedBranchScope, setSelectedBranchScope] = useState<string>("all");
   const [financePeriod, setFinancePeriod] = useState<FinancePeriod>("all");
+  const [exportingPdf, setExportingPdf] = useState(false);
 
   const autoAcceptedIdsRef = useRef<Set<string>>(new Set());
   const autoAcceptDirtyRef = useRef<boolean>(false);
@@ -757,6 +758,86 @@ export const RestaurantDashboardPage: React.FC = () => {
     });
     return counts;
   }, [restaurantReviews]);
+
+  const handleExportStatisticsPdf = async () => {
+    if (!activeRestaurant || exportingPdf) return;
+    setExportingPdf(true);
+
+    try {
+      const periodLabels: Record<FinancePeriod, string> = {
+        today: "Aujourd'hui",
+        week: "7 derniers jours",
+        month: "30 derniers jours",
+        all: "Historique complet"
+      };
+
+      const scopeLabel =
+        isSiege && selectedBranchScope === "all"
+          ? "Toutes les branches"
+          : restaurantBranches.find((b) => String(b.id) === String(selectedBranchScope))?.name ||
+            storeForm.name ||
+            activeRestaurant.name;
+
+      const validOrdersForPdf = scopedOrders
+        .filter((o) => {
+          const raw = String(o.rawStatus ?? "").toLowerCase();
+          const front = String(o.status ?? "").toLowerCase();
+          return raw !== "cancelled" && raw !== "rejected" && front !== "cancelled";
+        })
+        .slice(0, 25)
+        .map((o) => ({
+          id: String(o.id),
+          date: String(o.date || ""),
+          customerName: String(o.customerName || "Client"),
+          itemsSummary: (o.items || [])
+            .map((it: any) => `${it.quantity}x ${it.name}`)
+            .join(", "),
+          amount: Number(o.subtotal ?? o.total ?? 0)
+        }));
+
+      const token = localStorage.getItem("token") || localStorage.getItem("auth_token") || "";
+      const apiBase = (import.meta as any).env?.VITE_API_URL || "/api";
+
+      const response = await fetch(`${apiBase}/restaurant/reports/statistics-pdf`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/pdf",
+          ...(token ? { Authorization: `Bearer ${token}` } : {})
+        },
+        body: JSON.stringify({
+          restaurantName: storeForm.name || activeRestaurant.name,
+          isSiege,
+          scopeLabel,
+          periodLabel: periodLabels[financePeriod],
+          totalFoodSales: financeStats.totalFoodSales,
+          orderCount: financeStats.orderCount,
+          avgBasket: financeStats.avgBasket,
+          rating: realRating,
+          reviewCount: verifiedReviewCount,
+          branchBreakdown: isSiege ? financeStats.branchBreakdown : [],
+          recentOrders: validOrdersForPdf
+        })
+      });
+
+      if (!response.ok) throw new Error("PDF generation failed");
+
+      const blob = await response.blob();
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `rapport-${(storeForm.name || "restaurant")
+        .toLowerCase()
+        .replace(/\s+/g, "-")}-${new Date().toISOString().slice(0, 10)}.pdf`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+    } catch {
+    } finally {
+      setExportingPdf(false);
+    }
+  };
 
   const handleOrderTransition = async (order: any, nextStatus: string) => {
     const prevOrders = [...orders];
@@ -2017,26 +2098,38 @@ export const RestaurantDashboardPage: React.FC = () => {
                       </p>
                     </div>
 
-                    <div className="flex items-center gap-1 bg-[#FAF8F5] p-1 rounded-xl border border-[#0B1020]/8 text-[11px] font-black">
-                      {[
-                        { id: "today" as FinancePeriod, label: "Aujourd'hui" },
-                        { id: "week" as FinancePeriod, label: "7 jours" },
-                        { id: "month" as FinancePeriod, label: "30 jours" },
-                        { id: "all" as FinancePeriod, label: "Total" }
-                      ].map((p) => (
-                        <button
-                          key={p.id}
-                          type="button"
-                          onClick={() => setFinancePeriod(p.id)}
-                          className={`px-3 py-1 rounded-lg cursor-pointer transition-colors ${
-                            financePeriod === p.id
-                              ? "bg-[#0B1020] text-white"
-                              : "text-[#7A8194] hover:text-[#0B1020]"
-                          }`}
-                        >
-                          {p.label}
-                        </button>
-                      ))}
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <div className="flex items-center gap-1 bg-[#FAF8F5] p-1 rounded-xl border border-[#0B1020]/8 text-[11px] font-black">
+                        {[
+                          { id: "today" as FinancePeriod, label: "Aujourd'hui" },
+                          { id: "week" as FinancePeriod, label: "7 jours" },
+                          { id: "month" as FinancePeriod, label: "30 jours" },
+                          { id: "all" as FinancePeriod, label: "Total" }
+                        ].map((p) => (
+                          <button
+                            key={p.id}
+                            type="button"
+                            onClick={() => setFinancePeriod(p.id)}
+                            className={`px-3 py-1 rounded-lg cursor-pointer transition-colors ${
+                              financePeriod === p.id
+                                ? "bg-[#0B1020] text-white"
+                                : "text-[#7A8194] hover:text-[#0B1020]"
+                            }`}
+                          >
+                            {p.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={handleExportStatisticsPdf}
+                        disabled={exportingPdf}
+                        className="px-3.5 py-2 rounded-xl bg-[#FF5A00] hover:bg-[#e04f00] disabled:opacity-60 text-white text-xs font-black flex items-center gap-1.5 cursor-pointer transition-colors shadow-xs"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>{exportingPdf ? "Exportation..." : "Exporter PDF"}</span>
+                      </button>
                     </div>
                   </div>
 
