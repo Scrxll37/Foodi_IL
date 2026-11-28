@@ -7,29 +7,35 @@ use App\Http\Controllers\Controller;
 use App\Models\DriverProfile;
 use App\Models\Restaurant;
 use App\Models\User;
+use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 class PartnerApplicationController extends Controller
 {
     public function applyDriver(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'cin_number' => 'required|string|max:30',
-            'vehicle_type' => 'required|string|in:bicycle,motorcycle,scooter,car',
-            'license_number' => 'nullable|string|max:50',
-            'vehicle_brand' => 'nullable|string|max:100',
-            'vehicle_model' => 'nullable|string|max:100',
-            'license_plate' => 'nullable|string|max:50',
-            'user_id' => 'nullable',
-            'phone' => 'nullable|string|max:50',
-            'full_name' => 'nullable|string|max:150',
-            'avatar_path' => 'nullable|string',
-            'license_photo_path' => 'nullable|string',
-            'cin_photo_path' => 'nullable|string',
-            'registration_card_path' => 'nullable|string',
+            'cin_number' => ['required', 'string', 'regex:/^[A-Za-z]{1,2}\d{5,7}$/'],
+            'vehicle_type' => ['required', 'string', 'in:motorcycle'],
+            'license_number' => ['required', 'string', 'min:3', 'max:50'],
+            'vehicle_brand' => ['required', 'string', 'min:2', 'max:100'],
+            'vehicle_model' => ['required', 'string', 'min:1', 'max:100'],
+            'license_plate' => ['required', 'string', 'min:3', 'max:50'],
+            'user_id' => ['nullable'],
+            'phone' => ['required', 'string', 'min:9', 'max:50'],
+            'full_name' => ['required', 'string', 'min:3', 'max:150'],
+            'email' => ['required', 'email:rfc', 'max:255'],
+            'avatar_path' => ['required', 'string'],
+            'license_photo_path' => ['required', 'string'],
+            'cin_photo_path' => ['required', 'string'],
+            'vehicle_photo_path' => ['nullable', 'string'],
+            'registration_card_path' => ['required', 'string'],
         ]);
 
         $user = $this->resolveUser($request);
@@ -40,94 +46,223 @@ class PartnerApplicationController extends Controller
             ], 401);
         }
 
-        $userId = $user->id;
+        $userId = (int) $user->id;
+        $cleanPhone = preg_replace('/[^0-9]/', '', (string) $validated['phone']);
+        $cleanCin = strtoupper(preg_replace('/\s+/', '', (string) $validated['cin_number']));
+        $cleanPlate = strtoupper(preg_replace('/\s+/', '', (string) $validated['license_plate']));
 
-        $existingProfile = DriverProfile::where('user_id', $userId)->first();
-        if ($existingProfile) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Une candidature de coursier a déjà été soumise pour ce compte. Une seule candidature par compte est autorisée.',
-                'already_applied' => true,
-                'status' => $existingProfile->approval_status,
-            ], 422);
-        }
-
-        if ($request->filled('phone') || $request->filled('full_name')) {
-            $updateUser = [];
-            if ($request->filled('phone')) {
-                $updateUser['phone_number'] = trim($request->input('phone'));
+        return Cache::lock('driver_apply_lock:' . $userId, 10)->block(5, function () use (
+            $validated,
+            $user,
+            $userId,
+            $cleanPhone,
+            $cleanCin,
+            $cleanPlate
+        ) {
+            $existingByUser = DriverProfile::where('user_id', $userId)->first();
+            if ($existingByUser) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Une candidature de coursier a déjà été soumise pour ce compte. Une seule candidature par compte est autorisée.',
+                    'already_applied' => true,
+                    'status' => $existingByUser->approval_status,
+                ], 422);
             }
-            if ($request->filled('full_name')) {
-                $updateUser['name'] = trim($request->input('full_name'));
+
+            if (strlen($cleanPhone) >= 8) {
+                $phoneInUse = DriverProfile::whereHas('user', function ($q) use ($cleanPhone, $userId) {
+                    $q->where('id', '!=', $userId)
+                      ->where('phone_number', 'like', '%' . substr($cleanPhone, -8) . '%');
+                })->exists();
+
+                if ($phoneInUse) {
+                    return response()->json([
+                        'success' => false,
+                        'message' => 'Ce numéro de téléphone est déjà associé à une autre candidature coursier.',
+                        'already_applied' => true,
+                    ], 422);
+                }
             }
-            $user->update($updateUser);
-        }
 
-        $avatarPath = $this->saveBase64Image($request->input('avatar_path'), 'drivers', 'avatar-' . $userId);
-        $licensePhoto = $this->saveBase64Image($request->input('license_photo_path'), 'drivers', 'license-' . $userId);
-        $cinPhoto = $this->saveBase64Image($request->input('cin_photo_path'), 'drivers', 'cin-' . $userId);
-        $regCard = $this->saveBase64Image($request->input('registration_card_path'), 'drivers', 'reg-' . $userId);
+            $cinInUse = DriverProfile::where('cin_number', $cleanCin)->exists();
+            if ($cinInUse) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Ce numéro de CIN est déjà enregistré dans une candidature coursier.',
+                    'already_applied' => true,
+                ], 422);
+            }
 
-        $profile = DriverProfile::create([
-            'user_id' => $userId,
-            'cin_number' => strtoupper(trim($validated['cin_number'])),
-            'license_number' => $validated['license_number'] ?? null,
-            'vehicle_type' => $validated['vehicle_type'],
-            'vehicle_brand' => $validated['vehicle_brand'] ?? null,
-            'vehicle_model' => $validated['vehicle_model'] ?? null,
-            'license_plate' => $validated['license_plate'] ?? null,
-            'avatar_path' => $avatarPath ?: '/images/ui/driver-reference.jpg',
-            'license_photo_path' => $licensePhoto ?: '/images/auth/phone-register.jpg',
-            'cin_recto_path' => $cinPhoto ?: '/images/auth/phone-login.png',
-            'registration_card_path' => $regCard ?: '/images/auth/adphonee.jpg',
-            'approval_status' => 'pending',
-            'applied_at' => now(),
-            'is_online' => false,
-            'is_available' => false,
-            'current_latitude' => 30.4278,
-            'current_longitude' => -9.5981,
-        ]);
+            $plateInUse = DriverProfile::where('license_plate', $cleanPlate)->exists();
+            if ($plateInUse) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Cette plaque d\'immatriculation est déjà enregistrée.',
+                    'already_applied' => true,
+                ], 422);
+            }
 
-        try {
-            DB::table('notifications')->insert([
-                'id' => (string) Str::uuid(),
-                'type' => 'App\Notifications\DriverApplicationSubmitted',
-                'notifiable_type' => 'App\Models\User',
-                'notifiable_id' => $userId,
-                'data' => json_encode([
-                    'title' => 'Candidature livreur reçue',
-                    'message' => 'Votre dossier pour devenir coursier Foodi à Agadir a été reçu. Statut : En attente de validation.',
-                    'type' => 'driver',
-                ]),
-                'read_at' => null,
-                'created_at' => now(),
-                'updated_at' => now(),
+            $avatarPrivatePath = $this->savePrivateBase64Image($validated['avatar_path'], 'drivers/avatars', 'avatar-' . $userId);
+            $licensePrivatePath = $this->savePrivateBase64Image($validated['license_photo_path'], 'drivers/documents', 'license-' . $userId);
+            $cinPrivatePath = $this->savePrivateBase64Image($validated['cin_photo_path'], 'drivers/documents', 'cin-' . $userId);
+            $regCardPrivatePath = $this->savePrivateBase64Image($validated['registration_card_path'], 'drivers/documents', 'reg-' . $userId);
+            $vehiclePrivatePath = !empty($validated['vehicle_photo_path'])
+                ? $this->savePrivateBase64Image($validated['vehicle_photo_path'], 'drivers/documents', 'vehicle-' . $userId)
+                : null;
+
+            if (
+                !$avatarPrivatePath ||
+                !$licensePrivatePath ||
+                !$cinPrivatePath ||
+                !$regCardPrivatePath ||
+                (!empty($validated['vehicle_photo_path']) && !$vehiclePrivatePath)
+            ) {
+                foreach ([$avatarPrivatePath, $licensePrivatePath, $cinPrivatePath, $regCardPrivatePath, $vehiclePrivatePath] as $p) {
+                    if ($p) {
+                        Storage::disk('local')->delete($p);
+                    }
+                }
+
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Image rejetée : format PNG ou JPG valide requis et taille maximale de 1,5 Mo par fichier.',
+                ], 422);
+            }
+
+            $user->update([
+                'name' => trim($validated['full_name']),
+                'phone_number' => trim($validated['phone']),
             ]);
-        } catch (\Throwable $e) {}
 
-        return response()->json([
-            'success' => true,
-            'message' => 'Votre candidature a été envoyée avec succès. Notre équipe vous contactera.',
-            'data' => $profile,
+            $profile = DriverProfile::create([
+                'user_id' => $userId,
+                'cin_number' => $cleanCin,
+                'license_number' => strtoupper(trim($validated['license_number'])),
+                'vehicle_type' => 'motorcycle',
+                'vehicle_brand' => trim($validated['vehicle_brand']),
+                'vehicle_model' => trim($validated['vehicle_model']),
+                'license_plate' => $cleanPlate,
+                'avatar_path' => $avatarPrivatePath,
+                'license_photo_path' => $licensePrivatePath,
+                'cin_recto_path' => $cinPrivatePath,
+                'registration_card_path' => $regCardPrivatePath,
+                'approval_status' => 'pending',
+                'applied_at' => now(),
+                'is_online' => false,
+                'is_available' => false,
+                'current_latitude' => 30.4278,
+                'current_longitude' => -9.5981,
+            ]);
+
+            try {
+                DB::table('notifications')->insert([
+                    'id' => (string) Str::uuid(),
+                    'type' => 'App\Notifications\DriverApplicationSubmitted',
+                    'notifiable_type' => 'App\Models\User',
+                    'notifiable_id' => $userId,
+                    'data' => json_encode([
+                        'title' => 'Candidature livreur reçue',
+                        'message' => 'Votre dossier pour devenir coursier Foodi à Agadir a été reçu. Statut : En attente de validation.',
+                        'type' => 'driver',
+                    ]),
+                    'read_at' => null,
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
+            } catch (\Throwable $e) {
+            }
+
+            return response()->json([
+                'success' => true,
+                'message' => 'Votre candidature a été envoyée avec succès. Notre équipe vous contactera.',
+                'data' => [
+                    'id' => $profile->id,
+                    'reference' => 'DRV-AGD-' . str_pad((string) $profile->id, 5, '0', STR_PAD_LEFT),
+                    'approval_status' => $profile->approval_status,
+                    'applied_at' => $profile->applied_at?->format('d/m/Y à H:i'),
+                ],
+            ]);
+        });
+    }
+
+   public function showDriverPrivateFile(Request $request, int $driverUserId, string $fileType): BinaryFileResponse
+    {
+        $user = $this->resolveUser($request);
+        if (!$user) {
+            abort(401);
+        }
+
+        $roleVal = $user->role instanceof \BackedEnum ? $user->role->value : (string) ($user->role ?? '');
+        $isOwner = (int) $user->id === $driverUserId;
+        $isAdmin = $roleVal === 'admin';
+
+        if ($fileType === 'avatar') {
+            $isCustomerWithDriver = DB::table('orders')
+                ->where('customer_id', $user->id)
+                ->where('driver_id', $driverUserId)
+                ->exists();
+
+            if (!$isOwner && !$isAdmin && !$isCustomerWithDriver) {
+                abort(403);
+            }
+        } elseif (!$isOwner && !$isAdmin) {
+            abort(403);
+        }
+
+        $columnMap = [
+            'avatar' => 'avatar_path',
+            'cin' => 'cin_recto_path',
+            'license' => 'license_photo_path',
+            'registration' => 'registration_card_path',
+        ];
+
+        if (!isset($columnMap[$fileType])) {
+            abort(404);
+        }
+
+        $profile = DriverProfile::where('user_id', $driverUserId)->firstOrFail();
+        $path = (string) ($profile->{$columnMap[$fileType]} ?? '');
+
+        if ($path === '' || str_contains($path, '..') || !str_starts_with($path, 'private/drivers/')) {
+            abort(404);
+        }
+
+        if (!Storage::disk('local')->exists($path)) {
+            abort(404);
+        }
+
+       $fullPath = Storage::disk('local')->path($path);
+        $mimeType = @mime_content_type($fullPath) ?: 'application/octet-stream';
+
+        return response()->file($fullPath, [
+            'Content-Type' => $mimeType,
+            'Cache-Control' => 'private, no-store, max-age=0',
+            'X-Content-Type-Options' => 'nosniff',
         ]);
     }
 
     public function applyRestaurant(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'name' => 'required|string|max:255',
-            'manager_name' => 'required|string|max:150',
-            'phone_number' => 'required|string|max:50',
-            'address' => 'required|string|max:255',
-            'neighborhood' => 'nullable|string|max:100',
-            'email' => 'nullable|email|max:255',
-            'rc_number' => 'nullable|string|max:100',
-            'ice_number' => 'nullable|string|max:100',
-            'cuisine' => 'nullable|string|max:100',
-            'description' => 'nullable|string',
-            'user_id' => 'nullable',
-            'logo_path' => 'nullable|string',
-            'cover_image_path' => 'nullable|string',
+            'name' => ['required', 'string', 'min:2', 'max:150'],
+            'manager_name' => ['required', 'string', 'min:3', 'max:150'],
+            'manager_cin' => ['required', 'string', 'regex:/^[A-Za-z]{1,2}\d{5,7}$/'],
+            'phone_number' => ['required', 'string', 'min:9', 'max:50'],
+            'manager_phone' => ['required', 'string', 'min:9', 'max:50'],
+            'email' => ['required', 'email:rfc', 'max:255'],
+            'address' => ['required', 'string', 'min:6', 'max:255'],
+            'neighborhood' => ['required', 'string', 'min:2', 'max:100'],
+            'cuisine' => ['required', 'string', 'min:2', 'max:100'],
+            'opening_hours' => ['required', 'string', 'max:100'],
+            'avg_prep_minutes' => ['required', 'integer', 'min:5', 'max:90'],
+            'rc_number' => ['required', 'string', 'min:3', 'max:100'],
+            'ice_number' => ['required', 'string', 'regex:/^\d{15}$/'],
+            'iban_rib' => ['nullable', 'string', 'regex:/^\d{24}$/'],
+            'description' => ['nullable', 'string', 'max:1000'],
+            'user_id' => ['nullable'],
+            'logo_path' => ['required', 'string'],
+            'cover_image_path' => ['required', 'string'],
+            'menu_image_path' => ['required', 'string'],
         ]);
 
         $user = $this->resolveUser($request);
@@ -138,90 +273,170 @@ class PartnerApplicationController extends Controller
             ], 401);
         }
 
-        $userId = $user->id;
+        $userId = (int) $user->id;
+        $cleanName = trim($validated['name']);
+        $cleanNeighborhood = trim($validated['neighborhood']);
 
-        $existingRestaurant = Restaurant::where('created_by', $userId)->first();
-        if ($existingRestaurant) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Une demande de restaurant a déjà été soumise pour ce compte. Une seule demande par compte est autorisée.',
-                'already_applied' => true,
-                'status' => $existingRestaurant->approval_status,
-            ], 422);
-        }
+        return Cache::lock('restaurant_apply_lock:' . $userId, 10)->block(5, function () use (
+            $validated,
+            $userId,
+            $cleanName,
+            $cleanNeighborhood
+        ) {
+            $existingRestaurant = Restaurant::where('created_by', $userId)->first();
+            if ($existingRestaurant) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Une demande de restaurant a déjà été soumise pour ce compte. Une seule demande par compte est autorisée.',
+                    'already_applied' => true,
+                    'status' => $existingRestaurant->approval_status,
+                ], 422);
+            }
 
-        $baseSlug = Str::slug($validated['name']) ?: ('restaurant-' . time());
-        $slug = $baseSlug;
-        $counter = 1;
-        while (Restaurant::where('slug', $slug)->exists()) {
-            $slug = $baseSlug . '-' . $counter;
-            $counter++;
-        }
+            $duplicateRestaurant = Restaurant::whereRaw('LOWER(TRIM(name)) = ?', [mb_strtolower($cleanName)])
+                ->whereRaw('LOWER(TRIM(neighborhood)) = ?', [mb_strtolower($cleanNeighborhood)])
+                ->exists();
 
-        $logoPath = $this->saveBase64Image($request->input('logo_path'), 'restaurants', $slug . '-logo');
-        $coverPath = $this->saveBase64Image($request->input('cover_image_path'), 'banners', $slug . '-banner');
+            if ($duplicateRestaurant) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Un établissement nommé "' . $cleanName . '" existe déjà dans le quartier ' . $cleanNeighborhood . '.',
+                ], 422);
+            }
 
-        $restaurant = Restaurant::create([
-            'name' => $validated['name'],
-            'slug' => $slug,
-            'manager_name' => $validated['manager_name'],
-            'phone_number' => $validated['phone_number'],
-            'email' => $validated['email'] ?? null,
-            'address' => $validated['address'],
-            'neighborhood' => $validated['neighborhood'] ?? 'Centre-Ville',
-            'city' => 'Agadir',
-            'latitude' => 30.4278,
-            'longitude' => -9.5981,
-            'logo_path' => $logoPath ?: '/images/restaurants/McDonalds.png',
-            'cover_image_path' => $coverPath ?: '/images/banners/mcdo1.png',
-            'description' => $validated['description'] ?? null,
-            'rc_number' => $validated['rc_number'] ?? null,
-            'ice_number' => $validated['ice_number'] ?? null,
-            'approval_status' => 'pending',
-            'status' => 'inactive',
-            'applied_at' => now(),
-            'created_by' => $userId,
-            'minimum_order_amount' => 0.00,
-            'base_delivery_fee' => 0.00,
-            'delivery_pricing_mode' => 'per_km',
-            'commission_percentage' => 15.00,
-            'estimated_prep_time_minutes' => 25,
-        ]);
+            $baseSlug = Str::slug($cleanName) ?: ('restaurant-' . time());
+            $slug = $baseSlug;
+            $counter = 1;
+            while (Restaurant::where('slug', $slug)->exists()) {
+                $slug = $baseSlug . '-' . $counter;
+                $counter++;
+            }
 
-        try {
-            DB::table('notifications')->insert([
-                'id' => (string) Str::uuid(),
-                'type' => 'App\Notifications\RestaurantPartnerApplied',
-                'notifiable_type' => 'App\Models\User',
-                'notifiable_id' => $userId,
-                'data' => json_encode([
-                    'title' => 'Demande restaurant soumise',
-                    'message' => 'La demande d\'inscription pour "' . $validated['name'] . '" est en cours d\'examen par l\'équipe Foodi Agadir.',
-                    'type' => 'restaurant',
-                ]),
-                'read_at' => null,
-                'created_at' => now(),
-                'updated_at' => now(),
+            $logoPath = $this->savePublicBase64Image($validated['logo_path'], 'restaurants', $slug . '-logo');
+            $coverPath = $this->savePublicBase64Image($validated['cover_image_path'], 'banners', $slug . '-banner');
+            $menuPrivatePath = $this->savePrivateBase64Image($validated['menu_image_path'], 'restaurants/menus', $slug . '-menu');
+
+            if (!$logoPath || !$coverPath || !$menuPrivatePath) {
+                $this->deletePublicImageCopy($logoPath);
+                $this->deletePublicImageCopy($coverPath);
+                if ($menuPrivatePath) {
+                    Storage::disk('local')->delete($menuPrivatePath);
+                }
+
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Image rejetée : format PNG ou JPG valide requis et taille maximale de 1,5 Mo par fichier.',
+                ], 422);
+            }
+
+            $restaurant = Restaurant::create([
+                'name' => $cleanName,
+                'slug' => $slug,
+                'manager_name' => trim($validated['manager_name']),
+                'phone_number' => trim($validated['phone_number']),
+                'email' => strtolower(trim($validated['email'])),
+                'address' => trim($validated['address']),
+                'neighborhood' => $cleanNeighborhood,
+                'city' => 'Agadir',
+                'latitude' => 30.4278,
+                'longitude' => -9.5981,
+                'logo_path' => $logoPath,
+                'cover_image_path' => $coverPath,
+                'description' => !empty($validated['description']) ? trim($validated['description']) : null,
+                'rc_number' => trim($validated['rc_number']),
+                'ice_number' => $validated['ice_number'],
+                'approval_status' => 'pending',
+                'status' => 'inactive',
+                'applied_at' => now(),
+                'created_by' => $userId,
+                'minimum_order_amount' => 0.00,
+                'base_delivery_fee' => 0.00,
+                'delivery_pricing_mode' => 'per_km',
+                'commission_percentage' => 15.00,
+                'estimated_prep_time_minutes' => (int) $validated['avg_prep_minutes'],
             ]);
-        } catch (\Throwable $e) {}
 
-        return response()->json([
-            'success' => true,
-            'message' => 'Demande de partenariat enregistrée avec succès.',
-            'data' => $restaurant,
-        ]);
+            try {
+                DB::table('notifications')->insert([
+                    'id' => (string) Str::uuid(),
+                    'type' => 'App\Notifications\RestaurantPartnerApplied',
+                    'notifiable_type' => 'App\Models\User',
+                    'notifiable_id' => $userId,
+                    'data' => json_encode([
+                        'title' => 'Demande restaurant soumise',
+                        'message' => 'La demande d\'inscription pour "' . $cleanName . '" est en cours d\'examen par l\'équipe Foodi Agadir.',
+                        'type' => 'restaurant',
+                    ]),
+                    'read_at' => null,
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
+            } catch (\Throwable $e) {
+            }
+
+            return response()->json([
+                'success' => true,
+                'reference' => 'FD-' . now()->year . '-' . str_pad((string) $restaurant->id, 4, '0', STR_PAD_LEFT),
+                'message' => 'Demande de partenariat enregistrée avec succès.',
+                'data' => $restaurant,
+            ]);
+        });
     }
 
-    public function pendingApplications(): JsonResponse
+    public function exportDriverApplicationPdf(Request $request)
     {
+        $validated = $request->validate([
+            'reference' => ['required', 'string', 'max:50'],
+            'fullName' => ['required', 'string', 'max:150'],
+            'phone' => ['required', 'string', 'max:50'],
+            'email' => ['required', 'email', 'max:255'],
+            'cinNumber' => ['required', 'string', 'max:30'],
+            'licenseNumber' => ['required', 'string', 'max:50'],
+            'vehicleBrand' => ['required', 'string', 'max:100'],
+            'vehicleModel' => ['required', 'string', 'max:100'],
+            'licensePlate' => ['required', 'string', 'max:50'],
+        ]);
+
+        $logoBase64 = null;
+        $logoFile = public_path('images/brand/logo.png');
+        if (file_exists($logoFile)) {
+            $logoBase64 = 'data:image/png;base64,' . base64_encode(file_get_contents($logoFile));
+        }
+
+        $pdf = Pdf::loadView('pdf.driver_application', [
+            'reference' => $validated['reference'],
+            'submittedAt' => now()->format('d/m/Y à H:i'),
+            'fullName' => $validated['fullName'],
+            'phone' => $validated['phone'],
+            'email' => $validated['email'],
+            'cinNumber' => strtoupper($validated['cinNumber']),
+            'licenseNumber' => strtoupper($validated['licenseNumber']),
+            'vehicleBrand' => $validated['vehicleBrand'],
+            'vehicleModel' => $validated['vehicleModel'],
+            'licensePlate' => strtoupper($validated['licensePlate']),
+            'logoBase64' => $logoBase64,
+        ])->setPaper('a4', 'portrait');
+
+        return $pdf->download('recepisse-coursier-' . Str::slug($validated['fullName']) . '.pdf');
+    }
+
+    public function pendingApplications(Request $request): JsonResponse
+    {
+        $user = $this->resolveUser($request);
+        $roleVal = $user?->role instanceof \BackedEnum ? $user->role->value : (string) ($user?->role ?? '');
+        if (!$user || $roleVal !== 'admin') {
+            return response()->json(['success' => false, 'message' => 'Accès refusé'], 403);
+        }
+
         $drivers = DriverProfile::with('user')
             ->where('approval_status', 'pending')
             ->orderBy('created_at', 'desc')
             ->get()
             ->map(function ($dp) {
+                $uid = (string) $dp->user_id;
                 return [
                     'id' => (string) $dp->id,
-                    'userId' => (string) $dp->user_id,
+                    'userId' => $uid,
                     'fullName' => $dp->user?->name ?? 'Candidat Livreur',
                     'phone' => $dp->user?->phone_number ?? '',
                     'email' => $dp->user?->email ?? '',
@@ -233,11 +448,11 @@ class PartnerApplicationController extends Controller
                     'licenseNumber' => $dp->license_number ?? '',
                     'status' => 'pending',
                     'appliedDate' => $dp->applied_at ? date('d M Y', strtotime($dp->applied_at)) : 'Récemment',
-                    'photoUrl' => $dp->avatar_path ?: '/images/ui/driver-reference.jpg',
+                    'photoUrl' => '/api/secure/drivers/' . $uid . '/avatar',
                     'documents' => [
-                        'cinPhotoUrl' => $dp->cin_recto_path ?: '/images/auth/phone-login.png',
-                        'licensePhotoUrl' => $dp->license_photo_path ?: '/images/auth/phone-register.jpg',
-                        'registrationCardUrl' => $dp->registration_card_path ?: '/images/auth/adphonee.jpg',
+                        'cinPhotoUrl' => '/api/secure/drivers/' . $uid . '/cin',
+                        'licensePhotoUrl' => '/api/secure/drivers/' . $uid . '/license',
+                        'registrationCardUrl' => '/api/secure/drivers/' . $uid . '/registration',
                     ],
                 ];
             });
@@ -280,6 +495,12 @@ class PartnerApplicationController extends Controller
 
     public function updateApplicationStatus(Request $request): JsonResponse
     {
+        $user = $this->resolveUser($request);
+        $roleVal = $user?->role instanceof \BackedEnum ? $user->role->value : (string) ($user?->role ?? '');
+        if (!$user || $roleVal !== 'admin') {
+            return response()->json(['success' => false, 'message' => 'Accès refusé'], 403);
+        }
+
         $type = $request->input('type');
         $id = $request->input('id');
         $action = $request->input('status') ?? $request->input('action');
@@ -333,7 +554,8 @@ class PartnerApplicationController extends Controller
                         'created_at' => now(),
                         'updated_at' => now(),
                     ]);
-                } catch (\Throwable $e) {}
+                } catch (\Throwable $e) {
+                }
             }
 
             return response()->json([
@@ -387,7 +609,8 @@ class PartnerApplicationController extends Controller
                         'created_at' => now(),
                         'updated_at' => now(),
                     ]);
-                } catch (\Throwable $e) {}
+                } catch (\Throwable $e) {
+                }
             }
 
             return response()->json([
@@ -423,6 +646,15 @@ class PartnerApplicationController extends Controller
             'driverStatus' => $driver ? $driver->approval_status : null,
             'driverData' => $driver ? [
                 'id' => $driver->id,
+                'reference' => 'DRV-AGD-' . str_pad((string) $driver->id, 5, '0', STR_PAD_LEFT),
+                'full_name' => $user->name,
+                'phone' => $user->phone_number,
+                'email' => $user->email,
+                'cin_number' => $driver->cin_number,
+                'license_number' => $driver->license_number,
+                'vehicle_brand' => $driver->vehicle_brand,
+                'vehicle_model' => $driver->vehicle_model,
+                'license_plate' => $driver->license_plate,
                 'approval_status' => $driver->approval_status,
                 'applied_at' => $driver->applied_at,
                 'vehicle_type' => $driver->vehicle_type,
@@ -454,7 +686,9 @@ class PartnerApplicationController extends Controller
 
         if (!empty($id) && is_numeric($id)) {
             $user = User::find((int) $id);
-            if ($user) return $user;
+            if ($user) {
+                return $user;
+            }
         }
 
         $rawCookie = $request->cookie('foodi_session');
@@ -468,46 +702,133 @@ class PartnerApplicationController extends Controller
         return null;
     }
 
-    private function saveBase64Image(?string $base64Data, string $subDir, string $filePrefix): ?string
+    private function sanitizePngOrJpgBinary(?string $base64Data): ?array
     {
         if (empty($base64Data)) {
             return null;
         }
 
-        if (str_starts_with($base64Data, '/images/') || str_starts_with($base64Data, 'http://') || str_starts_with($base64Data, 'https://')) {
-            return $base64Data;
-        }
-
-        if (!preg_match('/^data:image\/(png|jpeg|jpg|webp);base64,(.+)$/is', $base64Data, $matches)) {
+        if (!preg_match('/^data:image\/(png|jpeg|jpg);base64,(.+)$/is', $base64Data, $matches)) {
             return null;
         }
-
-        $rawMime = strtolower($matches[1]);
-        $extension = match ($rawMime) {
-            'png' => 'png',
-            'webp' => 'webp',
-            default => 'jpg',
-        };
 
         $binary = base64_decode($matches[2], true);
-        if ($binary === false || strlen($binary) > 5 * 1024 * 1024) {
+        $maxBytes = (int) (1.5 * 1024 * 1024);
+        if ($binary === false || strlen($binary) === 0 || strlen($binary) > $maxBytes) {
             return null;
         }
+
+        if (preg_match('/<\?php|<\?=|<script|eval\s*\(|base64_decode\s*\(|shell_exec|passthru|system\s*\(/i', $binary)) {
+            return null;
+        }
+
+        $finfo = new \finfo(FILEINFO_MIME_TYPE);
+        $detectedMime = $finfo->buffer($binary);
+        if (!in_array($detectedMime, ['image/png', 'image/jpeg'], true)) {
+            return null;
+        }
+
+        $imageInfo = @getimagesizefromstring($binary);
+        if (
+            $imageInfo === false ||
+            $imageInfo[0] < 100 ||
+            $imageInfo[1] < 100 ||
+            $imageInfo[0] > 6000 ||
+            $imageInfo[1] > 6000
+        ) {
+            return null;
+        }
+
+        $cleanBinary = $binary;
+        $extension = $detectedMime === 'image/png' ? 'png' : 'jpg';
+
+        if (function_exists('imagecreatefromstring')) {
+            $gdImage = @imagecreatefromstring($binary);
+            if ($gdImage === false) {
+                return null;
+            }
+
+            ob_start();
+            if ($extension === 'png') {
+                imagealphablending($gdImage, false);
+                imagesavealpha($gdImage, true);
+                imagepng($gdImage, null, 6);
+            } else {
+                imagejpeg($gdImage, null, 88);
+            }
+            $reencoded = ob_get_clean();
+            imagedestroy($gdImage);
+
+            if ($reencoded === false || strlen($reencoded) === 0 || strlen($reencoded) > $maxBytes) {
+                return null;
+            }
+            $cleanBinary = $reencoded;
+        }
+
+        return [
+            'binary' => $cleanBinary,
+            'extension' => $extension,
+        ];
+    }
+
+    private function savePrivateBase64Image(?string $base64Data, string $subDir, string $filePrefix): ?string
+    {
+        $sanitized = $this->sanitizePngOrJpgBinary($base64Data);
+        if (!$sanitized) {
+            return null;
+        }
+
+        $filename = $filePrefix . '-' . Str::random(20) . '.' . $sanitized['extension'];
+        $relativePath = 'private/' . trim($subDir, '/') . '/' . $filename;
+
+        Storage::disk('local')->put($relativePath, $sanitized['binary']);
+
+        return $relativePath;
+    }
+
+    private function savePublicBase64Image(?string $base64Data, string $subDir, string $filePrefix): ?string
+    {
+        $sanitized = $this->sanitizePngOrJpgBinary($base64Data);
+        if (!$sanitized) {
+            return null;
+        }
+
+        $filename = $filePrefix . '-' . Str::random(16) . '.' . $sanitized['extension'];
 
         $destDir = base_path('../frontend/public/images/' . $subDir);
         if (!is_dir($destDir)) {
             mkdir($destDir, 0755, true);
         }
-
-        $filename = $filePrefix . '-' . time() . '.' . $extension;
-        file_put_contents($destDir . DIRECTORY_SEPARATOR . $filename, $binary);
+        file_put_contents($destDir . DIRECTORY_SEPARATOR . $filename, $sanitized['binary']);
 
         $backendDir = public_path('images/' . $subDir);
         if (!is_dir($backendDir)) {
             mkdir($backendDir, 0755, true);
         }
-        file_put_contents($backendDir . DIRECTORY_SEPARATOR . $filename, $binary);
+        file_put_contents($backendDir . DIRECTORY_SEPARATOR . $filename, $sanitized['binary']);
 
         return '/images/' . $subDir . '/' . $filename;
+    }
+
+    private function deletePublicImageCopy(?string $publicUrl): void
+    {
+        if (!$publicUrl || !str_starts_with($publicUrl, '/images/')) {
+            return;
+        }
+
+        $relative = substr($publicUrl, strlen('/images/'));
+        if (str_contains($relative, '..')) {
+            return;
+        }
+
+        $frontendFile = base_path('../frontend/public/images/' . $relative);
+        if (is_file($frontendFile)) {
+            @unlink($frontendFile);
+        }
+
+        $backendFile = public_path('images/' . $relative);
+        if (is_file($backendFile)) {
+            @unlink($backendFile);
+        }
     }
 }

@@ -59,7 +59,7 @@ export const AuthLayoutShell: React.FC<AuthLayoutShellProps> = ({
 
           <div className="text-center pt-4">
             <span className="text-[10px] font-black uppercase tracking-widest text-[#7A8194]/60">
-              Foodi • Agadir
+              Foodi • Agadirs
             </span>
           </div>
         </div>

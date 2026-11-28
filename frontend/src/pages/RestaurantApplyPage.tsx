@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { useNavigate, useLocation, Link } from "react-router-dom";
 import {
   Store,
@@ -14,7 +14,6 @@ import {
   X,
   Image as ImageIcon,
   ShieldCheck,
-  Mail,
   Download,
   Clock,
   Landmark,
@@ -27,14 +26,15 @@ import { useApp } from "../context/AppContext";
 import { HomeHeader } from "../components/HomeHeader";
 import { Footer } from "../components/Footer";
 import { Loader } from "../components/Loader";
-import { OtpInput } from "../components/OtpInput";
+import { EmailOtpVerificationBox } from "../components/EmailOtpVerificationBox";
 import {
   apiApplyRestaurant,
-  apiFetch,
   checkApplicationStatus,
   fetchHomeData,
   fetchRestaurants
 } from "../services/api";
+
+const MAX_IMAGE_BYTES = 1.5 * 1024 * 1024;
 
 export const RestaurantApplyPage: React.FC = () => {
   const navigate = useNavigate();
@@ -47,7 +47,6 @@ export const RestaurantApplyPage: React.FC = () => {
   const [cuisineOptions, setCuisineOptions] = useState<string[]>([]);
   const [existingRestaurants, setExistingRestaurants] = useState<any[]>([]);
 
-  // Step 1: Établissement & Opérations
   const [restaurantName, setRestaurantName] = useState("");
   const [address, setAddress] = useState("");
   const [neighborhood, setNeighborhood] = useState("");
@@ -58,7 +57,6 @@ export const RestaurantApplyPage: React.FC = () => {
   const [avgPrepMinutes, setAvgPrepMinutes] = useState<number>(20);
   const [description, setDescription] = useState("");
 
-  // Step 2: Responsable & Légal Maroc
   const [managerName, setManagerName] = useState(user.name || "");
   const [managerCin, setManagerCin] = useState("");
   const [managerPhone, setManagerPhone] = useState(user.phone || "");
@@ -66,19 +64,13 @@ export const RestaurantApplyPage: React.FC = () => {
   const [iceNumber, setIceNumber] = useState("");
   const [ibanRib, setIbanRib] = useState("");
 
-  // Step 3: Visuels & Menu
   const [logoPreview, setLogoPreview] = useState<string>("");
   const [facadePreview, setFacadePreview] = useState<string>("");
   const [menuPreview, setMenuPreview] = useState<string>("");
 
-  // Step 4: Vérification Email OTP
-  const [otpSent, setOtpSent] = useState(false);
-  const [otpCode, setOtpCode] = useState("");
   const [emailVerified, setEmailVerified] = useState(false);
-  const [otpLoading, setOtpLoading] = useState(false);
-  const [otpCooldown, setOtpCooldown] = useState(0);
+  const [triggerOtpAutoSend, setTriggerOtpAutoSend] = useState(false);
 
-  // Submission & PDF Receipt
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSuccess, setIsSuccess] = useState(false);
   const [applicationRef, setApplicationRef] = useState<string>("");
@@ -90,11 +82,7 @@ export const RestaurantApplyPage: React.FC = () => {
   const [existingRestaurantStatus, setExistingRestaurantStatus] = useState<string | null>(null);
   const [existingRestaurantData, setExistingRestaurantData] = useState<any>(null);
 
-  useEffect(() => {
-    if (otpCooldown <= 0) return;
-    const timer = setTimeout(() => setOtpCooldown((c) => c - 1), 1000);
-    return () => clearTimeout(timer);
-  }, [otpCooldown]);
+  const submittingLockRef = useRef(false);
 
   useEffect(() => {
     if (!user.isLoggedIn) {
@@ -116,7 +104,7 @@ export const RestaurantApplyPage: React.FC = () => {
       fetchHomeData().catch(() => null),
       fetchRestaurants().catch(() => [])
     ])
-      .then(([statusRes, homeData, dbRestaurants]) => {
+      .then(([statusRes, homeData, dbRestaurants]: [any, any, any]) => {
         if (!mounted) return;
 
         if (statusRes?.hasRestaurantApplication) {
@@ -137,7 +125,8 @@ export const RestaurantApplyPage: React.FC = () => {
           setNeighborhood((prev) => prev || dbNeighborhoods[0]);
         }
 
-        const dbCuisines = (homeData?.categories || [])
+        const rawCuisines = homeData?.categories || homeData?.cuisines || [];
+        const dbCuisines = rawCuisines
           .map((c: any) => (typeof c === "string" ? c : c.name))
           .filter(Boolean);
         setCuisineOptions(dbCuisines);
@@ -154,29 +143,64 @@ export const RestaurantApplyPage: React.FC = () => {
     };
   }, [user.isLoggedIn, user.id, user.name, user.phone, user.email, navigate, location.pathname]);
 
-  const handleFileUpload = (
+  const verifyRealImageSignature = async (file: File): Promise<boolean> => {
+    const buffer = await file.slice(0, 8).arrayBuffer();
+    const bytes = new Uint8Array(buffer);
+    const isPng =
+      bytes[0] === 0x89 &&
+      bytes[1] === 0x50 &&
+      bytes[2] === 0x4e &&
+      bytes[3] === 0x47 &&
+      bytes[4] === 0x0d &&
+      bytes[5] === 0x0a &&
+      bytes[6] === 0x1a &&
+      bytes[7] === 0x0a;
+    const isJpg = bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+    return isPng || isJpg;
+  };
+
+  const handleFileUpload = async (
     e: React.ChangeEvent<HTMLInputElement>,
     setter: (val: string) => void
   ) => {
     const file = e.target.files?.[0];
+    e.target.value = "";
     if (!file) return;
 
-    const validMimes = ["image/png", "image/jpeg", "image/jpg", "image/webp"];
-    const validExtensions = /\.(png|jpe?g|webp)$/i;
+    const validMimes = ["image/png", "image/jpeg"];
+    const validExtensions = /\.(png|jpe?g)$/i;
     if (!validMimes.includes(file.type) || !validExtensions.test(file.name)) {
-      setErrorMessage("Seules les photos au format PNG, JPG ou WEBP sont acceptées.");
+      setErrorMessage("Seules les images réelles au format PNG ou JPG/JPEG sont acceptées.");
       return;
     }
 
-    if (file.size > 5 * 1024 * 1024) {
-      setErrorMessage("La taille maximale par photo est de 5 Mo.");
+    if (file.size === 0 || file.size > MAX_IMAGE_BYTES) {
+      setErrorMessage("La taille maximale autorisée est de 1,5 Mo par image.");
+      return;
+    }
+
+    const validSignature = await verifyRealImageSignature(file);
+    if (!validSignature) {
+      setErrorMessage("Fichier rejeté : signature binaire PNG/JPG invalide ou fichier corrompu.");
       return;
     }
 
     const reader = new FileReader();
     reader.onloadend = () => {
-      setter(reader.result as string);
-      setErrorMessage("");
+      const result = String(reader.result || "");
+      const img = new Image();
+      img.onload = () => {
+        if (img.width < 100 || img.height < 100) {
+          setErrorMessage("Résolution d'image trop faible (minimum 100x100 px).");
+          return;
+        }
+        setter(result);
+        setErrorMessage("");
+      };
+      img.onerror = () => {
+        setErrorMessage("Fichier image invalide ou endommagé.");
+      };
+      img.src = result;
     };
     reader.readAsDataURL(file);
   };
@@ -247,8 +271,8 @@ export const RestaurantApplyPage: React.FC = () => {
       setErrorMessage("Le numéro ICE doit comporter exactement 15 chiffres.");
       return false;
     }
-    if (ibanRib.trim() && ibanRib.replace(/\s+/g, "").length < 24) {
-      setErrorMessage("Le RIB bancaire marocain doit contenir 24 chiffres.");
+    if (ibanRib.trim() && !/^\d{24}$/.test(ibanRib.replace(/\s+/g, ""))) {
+      setErrorMessage("Le RIB bancaire marocain doit contenir exactement 24 chiffres.");
       return false;
     }
     setErrorMessage("");
@@ -272,74 +296,15 @@ export const RestaurantApplyPage: React.FC = () => {
     return true;
   };
 
-  const handleSendVerificationOtp = async () => {
-    if (otpLoading || otpCooldown > 0) return;
-    setOtpLoading(true);
-    setErrorMessage("");
-
-    try {
-      await apiFetch("/auth/send-otp", {
-        method: "POST",
-        body: JSON.stringify({
-          user_id: user.id,
-          name: managerName.trim(),
-          email: email.trim().toLowerCase(),
-          new_email: email.trim().toLowerCase(),
-          type: "restaurant_application"
-        })
-      });
-      setOtpSent(true);
-      setOtpCode("");
-      setOtpCooldown(30);
-    } catch (err: any) {
-      setErrorMessage(
-        err?.message || "Impossible d'envoyer le code de vérification par e-mail."
-      );
-    } finally {
-      setOtpLoading(false);
-    }
-  };
-
-  const handleVerifyOtpCode = async (code: string) => {
-    if (otpLoading || code.length < 6) return;
-    setOtpLoading(true);
-    setErrorMessage("");
-
-    try {
-      const res: any = await apiFetch("/auth/verify-otp", {
-        method: "POST",
-        body: JSON.stringify({
-          user_id: user.id,
-          email: email.trim().toLowerCase(),
-          new_email: email.trim().toLowerCase(),
-          code
-        })
-      });
-
-      if (res?.success) {
-        setEmailVerified(true);
-        setErrorMessage("");
-      } else {
-        setOtpCode("");
-        setErrorMessage(res?.message || "Code OTP incorrect. Veuillez réessayer.");
-      }
-    } catch (err: any) {
-      setOtpCode("");
-      setErrorMessage(err?.message || "Code de vérification invalide ou expiré.");
-    } finally {
-      setOtpLoading(false);
-    }
-  };
-
-  const handleNext = async () => {
+  const handleNext = () => {
     if (currentStep === 1 && validateStep1()) {
       setCurrentStep(2);
     } else if (currentStep === 2 && validateStep2()) {
       setCurrentStep(3);
     } else if (currentStep === 3 && validateStep3()) {
       setCurrentStep(4);
-      if (!otpSent && !emailVerified) {
-        await handleSendVerificationOtp();
+      if (!emailVerified) {
+        setTriggerOtpAutoSend(true);
       }
     }
   };
@@ -408,6 +373,8 @@ export const RestaurantApplyPage: React.FC = () => {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submittingLockRef.current || isSubmitting) return;
+
     if (!validateStep1()) {
       setCurrentStep(1);
       return;
@@ -426,6 +393,7 @@ export const RestaurantApplyPage: React.FC = () => {
       return;
     }
 
+    submittingLockRef.current = true;
     setIsSubmitting(true);
     setErrorMessage("");
 
@@ -458,12 +426,14 @@ export const RestaurantApplyPage: React.FC = () => {
         const finalRef = (res as any)?.reference || generatedRef;
         setApplicationRef(finalRef);
         setIsSuccess(true);
+        handleDownloadApplicationPdf(finalRef);
       } else {
         setErrorMessage(res.message || "Une erreur est survenue lors de l'envoi.");
       }
     } catch (err: any) {
       setErrorMessage(err?.message || "Impossible de joindre le serveur. Réessayez.");
     } finally {
+      submittingLockRef.current = false;
       setIsSubmitting(false);
     }
   };
@@ -488,10 +458,10 @@ export const RestaurantApplyPage: React.FC = () => {
               <div className="min-w-0">
                 <span className="text-xs font-black text-[#0B1020] flex items-center gap-1">
                   <CheckCircle2 className="w-3.5 h-3.5 text-[#12A150] shrink-0" />
-                  <span className="truncate">Fichier chargé</span>
+                  <span className="truncate">Fichier vérifié</span>
                 </span>
                 <span className="text-[11px] text-[#7A8194] font-semibold block mt-0.5">
-                  Format validé
+                  PNG/JPG validé
                 </span>
               </div>
             </div>
@@ -513,11 +483,11 @@ export const RestaurantApplyPage: React.FC = () => {
               {sublabel}
             </span>
             <span className="text-[11px] text-[#7A8194] font-medium mt-1">
-              PNG, JPG ou WEBP • Max 5 Mo
+              PNG ou JPG uniquement • Max 1,5 Mo
             </span>
             <input
               type="file"
-              accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp"
+              accept=".png,.jpg,.jpeg,image/png,image/jpeg"
               className="hidden"
               onChange={(e) => handleFileUpload(e, onSet)}
             />
@@ -549,7 +519,6 @@ export const RestaurantApplyPage: React.FC = () => {
       <HomeHeader showBackButton />
 
       <main className="flex-1 w-full max-w-[1160px] mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6">
-        {/* Breadcrumb */}
         <nav className="flex items-center gap-2 text-xs font-bold text-[#7A8194]">
           <Link
             to="/"
@@ -562,7 +531,6 @@ export const RestaurantApplyPage: React.FC = () => {
           <span className="text-[#0B1020] font-black">Devenir Restaurant Partenaire</span>
         </nav>
 
-        {/* Hero Banner matching Home & Dashboard theme */}
         <section className="relative rounded-3xl overflow-hidden bg-[#0B1020] border border-[#0B1020]/10 shadow-sm min-h-[210px] sm:min-h-[240px] flex items-end">
           <img
             src="/images/banners/rest.png"
@@ -586,7 +554,6 @@ export const RestaurantApplyPage: React.FC = () => {
           </div>
         </section>
 
-        {/* Stepper Bar */}
         {!alreadyApplied && !isSuccess && (
           <div className="bg-white rounded-3xl p-3 sm:p-4 border border-[#0B1020]/8 shadow-2xs">
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
@@ -644,7 +611,6 @@ export const RestaurantApplyPage: React.FC = () => {
           </div>
         )}
 
-        {/* Existing Application State */}
         {alreadyApplied ? (
           <div className="bg-white rounded-3xl p-8 sm:p-12 border border-[#0B1020]/8 text-center max-w-2xl mx-auto space-y-4 shadow-2xs">
             <div
@@ -710,7 +676,6 @@ export const RestaurantApplyPage: React.FC = () => {
             </div>
           </div>
         ) : isSuccess ? (
-          /* Success + PDF Receipt Download State */
           <div className="bg-white rounded-3xl p-8 sm:p-12 border border-[#0B1020]/8 text-center max-w-2xl mx-auto space-y-5 shadow-2xs apply-step-anim">
             <div className="w-16 h-16 rounded-3xl bg-emerald-50 text-[#12A150] mx-auto flex items-center justify-center">
               <CheckCircle2 className="w-9 h-9" />
@@ -756,7 +721,6 @@ export const RestaurantApplyPage: React.FC = () => {
             </div>
           </div>
         ) : (
-          /* Main Multi-Step Form Layout */
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
             <form
               onSubmit={handleSubmit}
@@ -769,7 +733,6 @@ export const RestaurantApplyPage: React.FC = () => {
                 </div>
               )}
 
-              {/* STEP 1 */}
               {currentStep === 1 && (
                 <div key="step-1" className="space-y-5 apply-step-anim">
                   <div className="pb-4 border-b border-[#0B1020]/8">
@@ -892,7 +855,7 @@ export const RestaurantApplyPage: React.FC = () => {
                           setEmail(e.target.value);
                           if (emailVerified) {
                             setEmailVerified(false);
-                            setOtpSent(false);
+                            setTriggerOtpAutoSend(false);
                           }
                         }}
                         placeholder="contact@votre-restaurant.ma"
@@ -947,7 +910,6 @@ export const RestaurantApplyPage: React.FC = () => {
                 </div>
               )}
 
-              {/* STEP 2 */}
               {currentStep === 2 && (
                 <div key="step-2" className="space-y-5 apply-step-anim">
                   <div className="pb-4 border-b border-[#0B1020]/8">
@@ -1052,7 +1014,6 @@ export const RestaurantApplyPage: React.FC = () => {
                 </div>
               )}
 
-              {/* STEP 3 */}
               {currentStep === 3 && (
                 <div key="step-3" className="space-y-5 apply-step-anim">
                   <div className="pb-4 border-b border-[#0B1020]/8">
@@ -1061,8 +1022,15 @@ export const RestaurantApplyPage: React.FC = () => {
                       <span>Étape 3 : Visuels & Carte du Restaurant</span>
                     </h2>
                     <p className="text-xs text-[#7A8194] mt-0.5">
-                      Téléversez votre logo, devanture et carte pour valider la vitrine de votre restaurant.
+                      Images PNG ou JPG uniquement (1,5 Mo max par image). Chaque fichier est contrôlé et ré-encodé.
                     </p>
+                  </div>
+
+                  <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-bold flex items-center gap-2.5">
+                    <ShieldCheck className="w-4 h-4 text-[#12A150] shrink-0" />
+                    <span>
+                      Protection anti-malware active : signature binaire PNG/JPG contrôlée et image ré-encodée avant stockage.
+                    </span>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -1090,7 +1058,6 @@ export const RestaurantApplyPage: React.FC = () => {
                 </div>
               )}
 
-              {/* STEP 4 */}
               {currentStep === 4 && (
                 <div key="step-4" className="space-y-5 apply-step-anim">
                   <div className="pb-4 border-b border-[#0B1020]/8">
@@ -1103,79 +1070,17 @@ export const RestaurantApplyPage: React.FC = () => {
                     </p>
                   </div>
 
-                  <div className="p-5 rounded-2xl bg-[#FAF8F5] border border-[#0B1020]/8 space-y-4">
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div className="flex items-center gap-3">
-                        <div
-                          className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
-                            emailVerified
-                              ? "bg-emerald-50 text-[#12A150]"
-                              : "bg-[#FFF3EA] text-[#FF5A00]"
-                          }`}
-                        >
-                          {emailVerified ? (
-                            <CheckCircle2 className="w-5 h-5" />
-                          ) : (
-                            <Mail className="w-5 h-5" />
-                          )}
-                        </div>
-                        <div>
-                          <p className="text-xs font-black text-[#0B1020]">{email.trim()}</p>
-                          <p className="text-[11px] text-[#7A8194] font-semibold">
-                            {emailVerified
-                              ? "Adresse e-mail vérifiée avec succès"
-                              : "Code de sécurité à 6 chiffres envoyé à cette adresse"}
-                          </p>
-                        </div>
-                      </div>
+                  <EmailOtpVerificationBox
+                    userId={user.id}
+                    name={managerName}
+                    email={email}
+                    type="restaurant_application"
+                    verified={emailVerified}
+                    onVerified={() => setEmailVerified(true)}
+                    onError={setErrorMessage}
+                    autoSendKey={triggerOtpAutoSend}
+                  />
 
-                      {emailVerified ? (
-                        <span className="px-3 py-1 rounded-full bg-emerald-50 text-[#12A150] border border-emerald-200 text-[11px] font-black">
-                          Vérifié ✓
-                        </span>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={handleSendVerificationOtp}
-                          disabled={otpLoading || otpCooldown > 0}
-                          className="px-3.5 py-2 rounded-xl bg-white hover:bg-[#0B1020] hover:text-white border border-[#0B1020]/10 text-xs font-black transition-colors disabled:opacity-50 cursor-pointer"
-                        >
-                          {otpLoading
-                            ? "Envoi..."
-                            : otpCooldown > 0
-                            ? `Renvoyer (${otpCooldown}s)`
-                            : otpSent
-                            ? "Renvoyer le code"
-                            : "Envoyer le code"}
-                        </button>
-                      )}
-                    </div>
-
-                    {!emailVerified && (
-                      <div className="max-w-xs mx-auto pt-2 text-center space-y-3">
-                        <OtpInput
-                          value={otpCode}
-                          onChange={(val) => {
-                            setOtpCode(val);
-                            if (errorMessage) setErrorMessage("");
-                          }}
-                          onComplete={handleVerifyOtpCode}
-                          hasError={Boolean(errorMessage)}
-                          disabled={otpLoading}
-                        />
-                        <button
-                          type="button"
-                          disabled={otpLoading || otpCode.length < 6}
-                          onClick={() => handleVerifyOtpCode(otpCode)}
-                          className="foodi-btn-primary w-full py-2.5 rounded-xl text-xs font-black disabled:opacity-55 cursor-pointer"
-                        >
-                          {otpLoading ? "Vérification..." : "Valider le code OTP"}
-                        </button>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Summary Card */}
                   <div className="p-4 rounded-2xl bg-[#FAF8F5] border border-[#0B1020]/8 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                     <div>
                       <span className="text-[10px] font-black uppercase text-[#7A8194] block">
@@ -1213,7 +1118,6 @@ export const RestaurantApplyPage: React.FC = () => {
                 </div>
               )}
 
-              {/* Navigation Footer */}
               <div className="pt-4 border-t border-[#0B1020]/8 flex items-center justify-between gap-3">
                 {currentStep > 1 ? (
                   <button
@@ -1259,9 +1163,7 @@ export const RestaurantApplyPage: React.FC = () => {
               </div>
             </form>
 
-            {/* Right Sidebar: Live Preview & Partner Perks */}
             <aside className="lg:col-span-4 space-y-4 lg:sticky lg:top-20">
-              {/* Live Vitrine Preview */}
               <div className="bg-white rounded-3xl p-5 border border-[#0B1020]/8 shadow-2xs space-y-4">
                 <div className="flex items-center justify-between">
                   <span className="text-[10px] font-black uppercase tracking-wider text-[#7A8194]">
@@ -1315,7 +1217,6 @@ export const RestaurantApplyPage: React.FC = () => {
                 </div>
               </div>
 
-              {/* Partner Benefits Card */}
               <div className="bg-white rounded-3xl p-5 border border-[#0B1020]/8 shadow-2xs space-y-3.5">
                 <h3 className="text-xs font-black uppercase tracking-wider text-[#0B1020]">
                   Inclus dans l'espace partenaire

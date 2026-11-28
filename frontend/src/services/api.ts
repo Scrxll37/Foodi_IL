@@ -415,9 +415,11 @@ export function clearSessionCookie(): void {
 }
 
 export interface HomeDataResponse {
-  cuisines: CuisineType[];
-  restaurants: Restaurant[];
-  budgetMeals: BudgetMeal[];
+  cuisines?: any[];
+  categories?: any[];
+  neighborhoods?: any[];
+  restaurants?: any[];
+  budgetMeals?: any[];
 }
 
 export async function fetchHomeData(): Promise<HomeDataResponse> {
@@ -657,17 +659,18 @@ export async function createNotification(payload: {
 export interface DriverApplyPayload {
   user_id?: string | number;
   full_name?: string;
+  email?: string;
   phone?: string;
   cin_number: string;
-  license_number?: string;
-  vehicle_type: "motorcycle" | "scooter" | "bicycle" | "car";
+  vehicle_type: string;
   vehicle_brand?: string;
   vehicle_model?: string;
   license_plate?: string;
-  zone?: string;
+  license_number?: string;
   avatar_path?: string;
   license_photo_path?: string;
   cin_photo_path?: string;
+  vehicle_photo_path?: string;
   registration_card_path?: string;
 }
 

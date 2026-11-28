@@ -83,6 +83,10 @@ Route::get('/partners/check-application', [PartnerApplicationController::class, 
 Route::get('/admin/pending-applications', [PartnerApplicationController::class, 'pendingApplications']);
 Route::post('/admin/approve-application', [PartnerApplicationController::class, 'updateApplicationStatus']);
 
+Route::get('/secure/drivers/{driverUserId}/{fileType}', [PartnerApplicationController::class, 'showDriverPrivateFile'])
+    ->whereNumber('driverUserId')
+    ->whereIn('fileType', ['avatar', 'cin', 'license', 'registration']);
+
 Route::post('/driver/location', [DriverDispatchController::class, 'updateLocation']);
 Route::get('/driver/offers', [DriverDispatchController::class, 'pollOffers']);
 Route::post('/driver/offers/{id}/accept', [DriverDispatchController::class, 'acceptOffer']);
@@ -91,4 +95,5 @@ Route::post('/driver/orders/{id}/arrive', [DriverDispatchController::class, 'mar
 Route::post('/driver/orders/{id}/pickup', [DriverDispatchController::class, 'confirmPickupWithCode']);
 Route::post('/driver/orders/{id}/deliver', [DriverDispatchController::class, 'markDelivered']);
 Route::get('/driver/orders/{orderId}/receipt-pdf', [DriverPdfController::class, 'downloadReceipt']);
+Route::post('/driver/reports/application-pdf', [PartnerApplicationController::class, 'exportDriverApplicationPdf']);
 Route::get('/driver/statement-pdf', [DriverPdfController::class, 'downloadStatement']);

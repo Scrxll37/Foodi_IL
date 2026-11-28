@@ -24,10 +24,9 @@ import { trackOrder } from "../services/api";
 
 type LatLng = [number, number];
 
-// Agadir geographic bounding box & zoom limits
 const AGADIR_BOUNDS: L.LatLngBoundsExpression = [
-  [30.30, -9.82], // South-West (Ait Melloul / Coast)
-  [30.55, -9.42]  // North-East (Anza / Drarga)
+  [30.30, -9.82],
+  [30.55, -9.42]
 ];
 
 export const OrderTrackingPage: React.FC = () => {
@@ -85,7 +84,6 @@ export const OrderTrackingPage: React.FC = () => {
     );
   }, [order]);
 
-  // Progressive Restaurant Milestones (only reveal next step once reached)
   const restaurantMilestones = useMemo(() => {
     if (!order) return [];
     const st = String(order.status || "").toLowerCase();
@@ -140,7 +138,6 @@ export const OrderTrackingPage: React.FC = () => {
     return list;
   }, [order, isDelivered]);
 
-  // Progressive Driver Milestones (never reveal future steps before they happen)
   const driverMilestones = useMemo(() => {
     if (!order) return [];
     const st = String(order.status || "").toLowerCase();
@@ -288,7 +285,6 @@ export const OrderTrackingPage: React.FC = () => {
     };
   }, [order]);
 
-  // Smoothly animate driver marker from old GPS point to new GPS point in real time
   const animateCourierTo = useCallback((target: LatLng) => {
     const marker = courierMarkerRef.current;
     if (!marker) return;
@@ -329,7 +325,6 @@ export const OrderTrackingPage: React.FC = () => {
     animFrameRef.current = requestAnimationFrame(step);
   }, []);
 
-  // OpenStreetMap Leaflet setup locked to Agadir bounds, without route lines
   useEffect(() => {
     if (!coords || !mapContainerRef.current) return;
     if (isDelivered || isCancelledOrRejected) return;
@@ -423,7 +418,6 @@ export const OrderTrackingPage: React.FC = () => {
     }
   }, [coords, order?.restaurantLogo, isDelivered, isCancelledOrRejected, hasAssignedCourier]);
 
-  // Update courier marker live without drawing route lines
   useEffect(() => {
     if (!mapInstanceRef.current || !coords || !courierMarkerRef.current) return;
 
@@ -707,12 +701,8 @@ export const OrderTrackingPage: React.FC = () => {
     );
   }
 
-  /* =========================================================
-     SHARED ORDER DETAILS CARDS (PC RIGHT PANEL & MOBILE DRAWER)
-     ========================================================= */
   const renderOrderDetailsPanel = () => (
     <div className="space-y-4">
-      {/* 1. Header Summary: Order ID + Estimated Time */}
       <div className="bg-[#111318] text-white rounded-3xl p-5 shadow-lg space-y-4">
         <div className="flex items-start justify-between gap-3">
           <div>
@@ -752,7 +742,6 @@ export const OrderTrackingPage: React.FC = () => {
         </div>
       </div>
 
-      {/* 2. RESTAURANT STATUS ALONE (PROGRESSIVE LINE - ONLY REACHED/CURRENT STEPS SHOWN) */}
       <div className="bg-white rounded-3xl p-5 shadow-[0_2px_14px_rgba(11,16,32,0.04)] border border-[#0B1020]/6 space-y-3.5">
         <div className="flex items-center gap-2.5">
           <div className="w-9 h-9 rounded-2xl bg-[#FFF3EA] text-[#FF5A00] flex items-center justify-center shrink-0">
@@ -800,7 +789,6 @@ export const OrderTrackingPage: React.FC = () => {
         </div>
       </div>
 
-      {/* 3. DRIVER STATUS ALONE (PROGRESSIVE LINE - ONLY REACHED/CURRENT STEPS SHOWN) */}
       <div className="bg-white rounded-3xl p-5 shadow-[0_2px_14px_rgba(11,16,32,0.04)] border border-[#0B1020]/6 space-y-3.5">
         <div className="flex items-center gap-2.5">
           <div className="w-9 h-9 rounded-2xl bg-[#111318] text-white flex items-center justify-center shrink-0">
@@ -900,7 +888,6 @@ export const OrderTrackingPage: React.FC = () => {
         )}
       </div>
 
-      {/* 4. DELIVERY ADDRESS CARD (RUE + NOM & PRÉNOM + TÉLÉPHONE) */}
       {(formattedStreet || order.address || order.customerName || order.customerPhone) && (
         <div className="bg-white rounded-3xl p-5 shadow-[0_2px_14px_rgba(11,16,32,0.04)] border border-[#0B1020]/6 space-y-3">
           <h3 className="text-xs font-black uppercase tracking-wider text-[#7A8194]">
@@ -963,7 +950,6 @@ export const OrderTrackingPage: React.FC = () => {
         </div>
       )}
 
-      {/* 5. ITEMS & PRICES CARD (NO REÇU BUTTON/MODAL) */}
       <div className="bg-white rounded-3xl p-5 shadow-[0_2px_14px_rgba(11,16,32,0.04)] border border-[#0B1020]/6 space-y-3">
         <button
           type="button"
@@ -1034,7 +1020,6 @@ export const OrderTrackingPage: React.FC = () => {
 
   return (
     <div className="h-screen w-full overflow-hidden bg-[#F7F8FA] flex flex-col font-sans text-[#0B1020]">
-      {/* Mobile Header Only — Hidden on PC */}
       <div className="lg:hidden">
         <HomeHeader title="Suivi en direct" showBackButton />
       </div>
@@ -1047,7 +1032,6 @@ export const OrderTrackingPage: React.FC = () => {
       )}
 
       <div className="relative flex-1 flex flex-col lg:flex-row overflow-hidden">
-        {/* LEFT FULL MAP AREA */}
         <div className="relative w-full h-full lg:flex-1 bg-[#E5E7EB]">
           {coords ? (
             <div ref={mapContainerRef} className="w-full h-full z-0" />
@@ -1059,7 +1043,6 @@ export const OrderTrackingPage: React.FC = () => {
             </div>
           )}
 
-          {/* Top-Left Controls: PC Back Button + Live Status Pill */}
           <div className="absolute top-4 left-4 z-[900] flex items-center gap-2.5 max-w-[calc(100%-5rem)]">
             <button
               type="button"
@@ -1076,7 +1059,6 @@ export const OrderTrackingPage: React.FC = () => {
             </div>
           </div>
 
-          {/* Top-Right Recenter Button */}
           <div className="absolute top-4 right-4 z-[900] flex items-center gap-2">
             {coords && (
               <button
@@ -1091,12 +1073,10 @@ export const OrderTrackingPage: React.FC = () => {
           </div>
         </div>
 
-        {/* DESKTOP RIGHT SIDEBAR */}
         <aside className="hidden lg:block w-[460px] xl:w-[500px] h-full overflow-y-auto bg-[#F7F8FA] border-l border-[#0B1020]/8 p-6">
           {renderOrderDetailsPanel()}
         </aside>
 
-        {/* MOBILE DRAGGABLE BOTTOM SHEET */}
         <div
           className="lg:hidden fixed inset-x-0 bottom-0 z-[1000] bg-[#111318] rounded-t-[32px] shadow-[0_-12px_40px_rgba(0,0,0,0.28)] flex flex-col transition-all duration-300 ease-out"
           style={{

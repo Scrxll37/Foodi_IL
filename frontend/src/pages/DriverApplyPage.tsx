@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { useNavigate, useLocation, Link } from "react-router-dom";
 import {
   Bike,
@@ -12,29 +12,39 @@ import {
   FileText,
   UploadCloud,
   Check,
-  X
+  X,
+  Image as ImageIcon,
+  ShieldCheck,
+  Download,
+  Sparkles,
+  Phone,
+  CreditCard
 } from "lucide-react";
 import { useApp } from "../context/AppContext";
 import { HomeHeader } from "../components/HomeHeader";
 import { Footer } from "../components/Footer";
+import { Loader } from "../components/Loader";
+import { EmailOtpVerificationBox } from "../components/EmailOtpVerificationBox";
 import { apiApplyDriver, checkApplicationStatus } from "../services/api";
+
+const MAX_IMAGE_BYTES = 1.5 * 1024 * 1024;
 
 export const DriverApplyPage: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const { user } = useApp();
 
-  const [currentStep, setCurrentStep] = useState<1 | 2 | 3>(1);
+  const [currentStep, setCurrentStep] = useState<1 | 2 | 3 | 4>(1);
 
   const [fullName, setFullName] = useState(user.name || "");
   const [phone, setPhone] = useState(user.phone || "");
   const [email, setEmail] = useState(user.email || "");
   const [cinNumber, setCinNumber] = useState("");
-
   const [licenseNumber, setLicenseNumber] = useState("");
+
   const [avatarPreview, setAvatarPreview] = useState<string>("");
-  const [licensePhotoPreview, setLicensePhotoPreview] = useState<string>("");
   const [cinPhotoPreview, setCinPhotoPreview] = useState<string>("");
+  const [licensePhotoPreview, setLicensePhotoPreview] = useState<string>("");
 
   const vehicleType = "motorcycle" as const;
   const [vehicleBrand, setVehicleBrand] = useState("");
@@ -43,13 +53,21 @@ export const DriverApplyPage: React.FC = () => {
   const [vehiclePhotoPreview, setVehiclePhotoPreview] = useState<string>("");
   const [regCardPreview, setRegCardPreview] = useState<string>("");
 
+  const [emailVerified, setEmailVerified] = useState(false);
+  const [triggerOtpAutoSend, setTriggerOtpAutoSend] = useState(false);
+
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSuccess, setIsSuccess] = useState(false);
+  const [applicationRef, setApplicationRef] = useState<string>("");
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
 
   const [checkingExisting, setCheckingExisting] = useState(true);
   const [alreadyApplied, setAlreadyApplied] = useState(false);
   const [existingDriverStatus, setExistingDriverStatus] = useState<string | null>(null);
+  const [existingDriverData, setExistingDriverData] = useState<any>(null);
+
+  const submittingLockRef = useRef(false);
 
   useEffect(() => {
     if (!user.isLoggedIn) {
@@ -57,45 +75,95 @@ export const DriverApplyPage: React.FC = () => {
       return;
     }
 
+    if (user.name && !fullName) setFullName(user.name);
+    if (user.phone && !phone) setPhone(user.phone);
+    if (user.email && !email) setEmail(user.email);
+
+    let mounted = true;
+
     if (user.id) {
       checkApplicationStatus(user.id)
-        .then((res) => {
-          if (res.hasDriverApplication) {
+        .then((res: any) => {
+          if (!mounted) return;
+          if (res?.hasDriverApplication) {
             setAlreadyApplied(true);
             setExistingDriverStatus(res.driverStatus);
+            setExistingDriverData(res.driverData || null);
+            if (res.driverData?.reference) {
+              setApplicationRef(res.driverData.reference);
+            }
           }
         })
         .finally(() => {
-          setCheckingExisting(false);
+          if (mounted) setCheckingExisting(false);
         });
     } else {
       setCheckingExisting(false);
     }
-  }, [user.isLoggedIn, user.id, navigate, location.pathname]);
 
-  const handleFileUpload = (
+    return () => {
+      mounted = false;
+    };
+  }, [user.isLoggedIn, user.id, user.name, user.phone, user.email, navigate, location.pathname]);
+
+  const verifyRealImageSignature = async (file: File): Promise<boolean> => {
+    const buffer = await file.slice(0, 8).arrayBuffer();
+    const bytes = new Uint8Array(buffer);
+    const isPng =
+      bytes[0] === 0x89 &&
+      bytes[1] === 0x50 &&
+      bytes[2] === 0x4e &&
+      bytes[3] === 0x47 &&
+      bytes[4] === 0x0d &&
+      bytes[5] === 0x0a &&
+      bytes[6] === 0x1a &&
+      bytes[7] === 0x0a;
+    const isJpg = bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+    return isPng || isJpg;
+  };
+
+  const handleFileUpload = async (
     e: React.ChangeEvent<HTMLInputElement>,
     setter: (val: string) => void
   ) => {
     const file = e.target.files?.[0];
+    e.target.value = "";
     if (!file) return;
 
-    const validMimes = ["image/png", "image/jpeg", "image/jpg"];
+    const validMimes = ["image/png", "image/jpeg"];
     const validExtensions = /\.(png|jpe?g)$/i;
     if (!validMimes.includes(file.type) || !validExtensions.test(file.name)) {
-      setErrorMessage("Seules les photos au format PNG ou JPG/JPEG sont acceptées.");
+      setErrorMessage("Seules les images réelles au format PNG ou JPG/JPEG sont acceptées.");
       return;
     }
 
-    if (file.size > 5 * 1024 * 1024) {
-      setErrorMessage("La taille maximale par photo est de 5 Mo.");
+    if (file.size === 0 || file.size > MAX_IMAGE_BYTES) {
+      setErrorMessage("La taille maximale autorisée est de 1,5 Mo par image.");
+      return;
+    }
+
+    const validSignature = await verifyRealImageSignature(file);
+    if (!validSignature) {
+      setErrorMessage("Fichier rejeté : signature binaire PNG/JPG invalide ou fichier corrompu.");
       return;
     }
 
     const reader = new FileReader();
     reader.onloadend = () => {
-      setter(reader.result as string);
-      setErrorMessage("");
+      const result = String(reader.result || "");
+      const img = new Image();
+      img.onload = () => {
+        if (img.width < 100 || img.height < 100) {
+          setErrorMessage("Résolution d'image trop faible (minimum 100x100 px).");
+          return;
+        }
+        setter(result);
+        setErrorMessage("");
+      };
+      img.onerror = () => {
+        setErrorMessage("Fichier image invalide ou endommagé.");
+      };
+      img.src = result;
     };
     reader.readAsDataURL(file);
   };
@@ -105,16 +173,20 @@ export const DriverApplyPage: React.FC = () => {
       setErrorMessage("Veuillez renseigner votre nom complet.");
       return false;
     }
-    if (!phone.trim() || phone.trim().length < 8) {
-      setErrorMessage("Veuillez renseigner un numéro de téléphone valide.");
+    if (phone.replace(/\D/g, "").length < 9) {
+      setErrorMessage("Veuillez renseigner un numéro de téléphone marocain valide.");
       return false;
     }
-    if (!email.trim() || !email.includes("@")) {
+    if (!email.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
       setErrorMessage("Veuillez renseigner une adresse e-mail valide.");
       return false;
     }
-    if (!cinNumber.trim() || cinNumber.trim().length < 3) {
-      setErrorMessage("Veuillez renseigner votre numéro de CIN.");
+    if (!/^[A-Za-z]{1,2}\d{5,7}$/.test(cinNumber.trim())) {
+      setErrorMessage("Veuillez saisir un numéro de CIN valide (ex: JC123456).");
+      return false;
+    }
+    if (!licenseNumber.trim() || licenseNumber.trim().length < 3) {
+      setErrorMessage("Veuillez renseigner votre numéro de permis de conduire.");
       return false;
     }
     setErrorMessage("");
@@ -128,10 +200,6 @@ export const DriverApplyPage: React.FC = () => {
     }
     if (!cinPhotoPreview) {
       setErrorMessage("Veuillez téléverser la photo de votre CIN.");
-      return false;
-    }
-    if (!licenseNumber.trim() || licenseNumber.trim().length < 3) {
-      setErrorMessage("Veuillez renseigner votre numéro de permis de conduire.");
       return false;
     }
     if (!licensePhotoPreview) {
@@ -167,43 +235,81 @@ export const DriverApplyPage: React.FC = () => {
     return true;
   };
 
-  const isAllFilled = Boolean(
-    fullName.trim() &&
-      phone.trim() &&
-      email.trim() &&
-      cinNumber.trim() &&
-      avatarPreview &&
-      cinPhotoPreview &&
-      licenseNumber.trim() &&
-      licensePhotoPreview &&
-      vehicleBrand.trim() &&
-      vehicleModel.trim() &&
-      licensePlate.trim() &&
-      vehiclePhotoPreview &&
-      regCardPreview
-  );
-
   const handleNext = () => {
-    if (currentStep === 1) {
-      if (validateStep1()) {
-        setCurrentStep(2);
-      }
-    } else if (currentStep === 2) {
-      if (validateStep2()) {
-        setCurrentStep(3);
+    if (currentStep === 1 && validateStep1()) {
+      setCurrentStep(2);
+    } else if (currentStep === 2 && validateStep2()) {
+      setCurrentStep(3);
+    } else if (currentStep === 3 && validateStep3()) {
+      setCurrentStep(4);
+      if (!emailVerified) {
+        setTriggerOtpAutoSend(true);
       }
     }
   };
 
   const handlePrev = () => {
     if (currentStep > 1) {
-      setCurrentStep((prev) => (prev - 1) as 1 | 2 | 3);
+      setCurrentStep((prev) => (prev - 1) as 1 | 2 | 3 | 4);
       setErrorMessage("");
+    }
+  };
+
+  const handleDownloadApplicationPdf = async (refOverride?: string, overrideData?: any) => {
+    if (downloadingPdf) return;
+    setDownloadingPdf(true);
+
+    try {
+      const token = localStorage.getItem("token") || localStorage.getItem("auth_token") || "";
+      const apiBase = (import.meta as any).env?.VITE_API_URL || "/api";
+      const refCode =
+        refOverride || applicationRef || `DRV-${Date.now().toString().slice(-6)}`;
+
+      const payloadName = overrideData?.full_name || fullName.trim();
+
+      const response = await fetch(`${apiBase}/driver/reports/application-pdf`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/pdf",
+          ...(token ? { Authorization: `Bearer ${token}` } : {})
+        },
+        body: JSON.stringify({
+          reference: refCode,
+          fullName: payloadName,
+          phone: overrideData?.phone || phone.trim(),
+          email: overrideData?.email || email.trim(),
+          cinNumber: (overrideData?.cin_number || cinNumber).trim().toUpperCase(),
+          licenseNumber: (overrideData?.license_number || licenseNumber).trim().toUpperCase(),
+          vehicleBrand: (overrideData?.vehicle_brand || vehicleBrand).trim(),
+          vehicleModel: (overrideData?.vehicle_model || vehicleModel).trim(),
+          licensePlate: (overrideData?.license_plate || licensePlate).trim().toUpperCase()
+        })
+      });
+
+      if (!response.ok) throw new Error("Erreur génération récépissé PDF");
+
+      const blob = await response.blob();
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `recepisse-coursier-${payloadName
+        .toLowerCase()
+        .replace(/\s+/g, "-")}.pdf`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+    } catch {
+    } finally {
+      setDownloadingPdf(false);
     }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submittingLockRef.current || isSubmitting) return;
+
     if (!validateStep1()) {
       setCurrentStep(1);
       return;
@@ -216,16 +322,26 @@ export const DriverApplyPage: React.FC = () => {
       setCurrentStep(3);
       return;
     }
+    if (!emailVerified) {
+      setCurrentStep(4);
+      setErrorMessage("Veuillez vérifier votre adresse e-mail via le code OTP avant l'envoi.");
+      return;
+    }
 
+    submittingLockRef.current = true;
     setIsSubmitting(true);
     setErrorMessage("");
 
     try {
-      const res = await apiApplyDriver({
+      const generatedRef = `DRV-${new Date().getFullYear()}-${Math.floor(
+        1000 + Math.random() * 9000
+      )}`;
+
+      const res: any = await apiApplyDriver({
         user_id: user.id,
         full_name: fullName.trim() || user.name,
-        email: email.trim() || user.email,
-        phone: phone.trim() || user.phone,
+        email: email.trim().toLowerCase(),
+        phone: phone.trim(),
         cin_number: cinNumber.trim().toUpperCase(),
         vehicle_type: vehicleType,
         vehicle_brand: vehicleBrand.trim(),
@@ -240,90 +356,76 @@ export const DriverApplyPage: React.FC = () => {
       });
 
       if (res.success) {
+        const finalRef = res?.data?.reference || generatedRef;
+        setApplicationRef(finalRef);
         setIsSuccess(true);
+        handleDownloadApplicationPdf(finalRef);
       } else {
+        if (res.already_applied) {
+          setAlreadyApplied(true);
+          setExistingDriverStatus(res.status || "pending");
+        }
         setErrorMessage(res.message || "Une erreur est survenue lors de l'envoi.");
       }
     } catch (err: any) {
       setErrorMessage(err?.message || "Impossible de joindre le serveur. Réessayez.");
     } finally {
+      submittingLockRef.current = false;
       setIsSubmitting(false);
     }
   };
 
   const renderUploadBox = (
     label: string,
+    sublabel: string,
     preview: string,
-    onSet: (val: string) => void,
-    placeholder: string
+    onSet: (val: string) => void
   ) => {
     return (
-      <div className="apply-form-group">
-        <label className="apply-label">{label}</label>
+      <div className="space-y-1.5">
+        <label className="block text-xs font-black text-[#0B1020]">{label}</label>
         {preview ? (
-          <div className="apply-upload-preview">
-            <div style={{ display: "flex", alignItems: "center", gap: "10px", minWidth: 0 }}>
+          <div className="p-3.5 rounded-2xl bg-[#FAF8F5] border border-emerald-200 flex items-center justify-between gap-3 transition-all">
+            <div className="flex items-center gap-3 min-w-0">
               <img
                 src={preview}
                 alt="Aperçu"
-                style={{
-                  width: "54px",
-                  height: "54px",
-                  borderRadius: "12px",
-                  objectFit: "cover"
-                }}
+                className="w-14 h-14 rounded-xl object-cover border border-[#0B1020]/10 bg-white shrink-0"
               />
-              <div style={{ minWidth: 0 }}>
-                <span
-                  style={{
-                    fontSize: "12px",
-                    fontWeight: 800,
-                    color: "#0B1020",
-                    display: "flex",
-                    alignItems: "center",
-                    gap: "4px"
-                  }}
-                >
-                  <Check size={14} color="#10B981" /> Photo prête
+              <div className="min-w-0">
+                <span className="text-xs font-black text-[#0B1020] flex items-center gap-1">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-[#12A150] shrink-0" />
+                  <span className="truncate">Fichier vérifié</span>
                 </span>
-                <span style={{ fontSize: "11px", color: "#7A8194" }}>
-                  Format image validé
+                <span className="text-[11px] text-[#7A8194] font-semibold block mt-0.5">
+                  PNG/JPG validé • Coffré privé
                 </span>
               </div>
             </div>
             <button
               type="button"
               onClick={() => onSet("")}
-              style={{
-                width: "32px",
-                height: "32px",
-                borderRadius: "10px",
-                background: "#FFFFFF",
-                color: "#EF4444",
-                border: "1px solid rgba(11,16,32,0.1)",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                cursor: "pointer"
-              }}
+              className="w-8 h-8 rounded-xl bg-white hover:bg-red-50 text-red-500 border border-[#0B1020]/10 flex items-center justify-center shrink-0 transition-colors cursor-pointer"
               title="Supprimer"
             >
-              <X size={15} />
+              <X className="w-4 h-4" />
             </button>
           </div>
         ) : (
-          <label className="apply-upload-dropzone">
-            <UploadCloud size={24} color="#FF5A00" style={{ marginBottom: "6px" }} />
-            <span style={{ fontSize: "12px", fontWeight: 800, color: "#0B1020" }}>
-              {placeholder}
+          <label className="group flex flex-col items-center justify-center text-center p-5 rounded-2xl bg-[#FAF8F5] hover:bg-[#FFF3EA]/50 border-2 border-dashed border-[#0B1020]/15 hover:border-[#FF5A00] transition-all cursor-pointer min-h-[138px]">
+            <div className="w-10 h-10 rounded-2xl bg-white border border-[#0B1020]/8 group-hover:border-[#FF5A00]/30 flex items-center justify-center mb-2.5 shadow-2xs transition-colors">
+              <UploadCloud className="w-5 h-5 text-[#FF5A00]" />
+            </div>
+            <span className="text-xs font-black text-[#0B1020] group-hover:text-[#FF5A00] transition-colors">
+              {sublabel}
             </span>
-            <span style={{ fontSize: "11px", color: "#7A8194", marginTop: "2px" }}>
-              PNG, JPG ou JPEG (max 5 Mo)
+            <span className="text-[11px] text-[#7A8194] font-medium mt-1">
+              PNG ou JPG uniquement • Max 1,5 Mo
             </span>
             <input
               type="file"
               accept=".png,.jpg,.jpeg,image/png,image/jpeg"
-              style={{ display: "none" }}
+              className="hidden"
               onChange={(e) => handleFileUpload(e, onSet)}
             />
           </label>
@@ -332,150 +434,151 @@ export const DriverApplyPage: React.FC = () => {
     );
   };
 
+  if (checkingExisting) {
+    return <Loader fullScreen message="Vérification de votre dossier coursier..." />;
+  }
+
+  const inputClass =
+    "w-full px-4 py-3 rounded-2xl bg-[#FAF8F5] border border-[#0B1020]/10 text-xs font-bold text-[#0B1020] placeholder:text-[#7A8194]/70 focus:outline-none focus:bg-white focus:border-[#FF5A00] transition-all";
+
   return (
-    <div className="apply-page-root">
-      <div>
-        <HomeHeader showBackButton />
+    <div className="min-h-screen bg-[#FAF8F5] flex flex-col font-sans text-[#0B1020]">
+      <style>{`
+        @keyframes stepFade {
+          from { opacity: 0; transform: translateY(6px); }
+          to { opacity: 1; transform: translateY(0); }
+        }
+        .apply-step-anim {
+          animation: stepFade 0.2s ease-out both;
+        }
+      `}</style>
 
-        <main className="apply-main-full">
-          <div className="apply-breadcrumb">
-            <Link to="/">
-              <ArrowLeft size={14} /> Accueil
-            </Link>
-            <span>/</span>
-            <span style={{ color: "#0B1020" }}>Devenir Coursier Partenaire</span>
+      <HomeHeader showBackButton />
+
+      <main className="flex-1 w-full max-w-[1160px] mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6">
+        <nav className="flex items-center gap-2 text-xs font-bold text-[#7A8194]">
+          <Link
+            to="/"
+            className="inline-flex items-center gap-1.5 hover:text-[#FF5A00] transition-colors"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>Accueil</span>
+          </Link>
+          <span>/</span>
+          <span className="text-[#0B1020] font-black">Devenir Coursier Partenaire</span>
+        </nav>
+
+        <section className="relative rounded-3xl overflow-hidden bg-[#0B1020] border border-[#0B1020]/10 shadow-sm min-h-[210px] sm:min-h-[240px] flex items-end">
+          <img
+            src="/images/banners/apply.png"
+            alt="Devenir coursier Foodi Agadir"
+            onError={(e) => {
+              (e.target as HTMLImageElement).src = "/images/banners/joinus.png";
+            }}
+            className="absolute inset-0 w-full h-full object-cover opacity-45"
+          />
+          <div className="absolute inset-0 bg-gradient-to-r from-[#0B1020]/95 via-[#0B1020]/75 to-[#0B1020]/30" />
+
+          <div className="relative z-10 p-6 sm:p-8 max-w-2xl space-y-2.5">
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#FF5A00] text-white text-[11px] font-black uppercase tracking-wider">
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>Flotte Coursiers Agadir</span>
+            </span>
+            <h1 className="text-2xl sm:text-3xl font-black text-white tracking-tight leading-tight">
+              Roulez librement et gagnez avec Foodi
+            </h1>
+            <p className="text-xs sm:text-sm text-white/80 font-medium leading-relaxed">
+              Rejoignez notre flotte de livreurs à moto à Agadir. Horaires flexibles, missions en
+              temps réel et rémunération transparente sur chaque livraison.
+            </p>
           </div>
+        </section>
 
-          <div className="apply-banner">
-            <img
-              src="/images/banners/apply.png"
-              alt="Devenir coursier Foodi Agadir"
-              className="apply-banner-img"
-              onError={(e) => {
-                (e.target as HTMLImageElement).src = "/images/banners/joinus.png";
-              }}
-            />
-            <div className="apply-banner-overlay" />
-
-            <div className="apply-banner-content">
-              <span className="apply-badge">
-                <Bike size={13} /> Flotte Agadir
-              </span>
-              <h1 className="apply-banner-title">
-                Devenez coursier partenaire Foodi
-              </h1>
-              <p className="apply-banner-subtitle">
-                Remplissez les 3 étapes pour rejoindre notre flotte à Agadir. Horaires libres,
-                gains attractifs et assistance continue.
-              </p>
-            </div>
-          </div>
-
-          <div className="apply-stepper-bar">
-            {[
-              { step: 1, title: "1. Infos Générales", icon: User },
-              { step: 2, title: "2. Profil & Permis", icon: FileText },
-              { step: 3, title: "3. Moto & Documents", icon: Bike }
-            ].map((s) => {
-              const isActive = currentStep === s.step;
-              const isDone = currentStep > s.step;
-              return (
-                <div
-                  key={s.step}
-                  className={`apply-step-node ${
-                    isActive ? "active" : isDone ? "completed" : ""
-                  }`}
-                >
-                  <div className="apply-step-number">
-                    {isDone ? <Check size={14} /> : s.step}
-                  </div>
-                  <span
-                    style={{
-                      whiteSpace: "nowrap",
-                      overflow: "hidden",
-                      textOverflow: "ellipsis"
-                    }}
+        {!alreadyApplied && !isSuccess && (
+          <div className="bg-white rounded-3xl p-3 sm:p-4 border border-[#0B1020]/8 shadow-2xs">
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+              {[
+                { step: 1, title: "Identité", sub: "Coordonnées, CIN & permis", icon: User },
+                { step: 2, title: "Justificatifs", sub: "Photo, CIN & permis", icon: FileText },
+                { step: 3, title: "Moto & Papiers", sub: "Matricule & carte grise", icon: ImageIcon },
+                { step: 4, title: "Vérification E-mail", sub: "Code OTP & dépôt", icon: ShieldCheck }
+              ].map((s) => {
+                const Icon = s.icon;
+                const isActive = currentStep === s.step;
+                const isDone = currentStep > s.step;
+                return (
+                  <div
+                    key={s.step}
+                    className={`flex items-center gap-3 p-3 rounded-2xl border transition-all ${
+                      isActive
+                        ? "bg-[#0B1020] text-white border-[#0B1020] shadow-xs"
+                        : isDone
+                        ? "bg-emerald-50/70 text-[#0B1020] border-emerald-200"
+                        : "bg-[#FAF8F5] text-[#7A8194] border-[#0B1020]/6"
+                    }`}
                   >
-                    {s.title}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-
-          {checkingExisting ? (
-            <div
-              className="apply-success-box"
-              style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 12 }}
-            >
-              <Loader2 size={32} className="animate-spin" color="#FF5A00" />
-              <p style={{ fontSize: "13px", color: "#7A8194", margin: 0 }}>
-                Vérification de votre dossier coursier...
-              </p>
+                    <div
+                      className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 font-black text-xs ${
+                        isActive
+                          ? "bg-[#FF5A00] text-white"
+                          : isDone
+                          ? "bg-[#12A150] text-white"
+                          : "bg-white text-[#0B1020] border border-[#0B1020]/10"
+                      }`}
+                    >
+                      {isDone ? <Check className="w-4 h-4" /> : <Icon className="w-4 h-4" />}
+                    </div>
+                    <div className="min-w-0">
+                      <span
+                        className={`text-xs font-black block truncate ${
+                          isActive ? "text-white" : "text-[#0B1020]"
+                        }`}
+                      >
+                        {s.step}. {s.title}
+                      </span>
+                      <span
+                        className={`text-[10px] block truncate ${
+                          isActive ? "text-white/70" : "text-[#7A8194]"
+                        }`}
+                      >
+                        {s.sub}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
-          ) : alreadyApplied ? (
-            <div className="apply-success-box">
-              <div
-                className="apply-success-icon"
-                style={{
-                  backgroundColor:
-                    existingDriverStatus === "approved"
-                      ? "#ECFDF5"
-                      : existingDriverStatus === "rejected"
-                      ? "#FEF2F2"
-                      : "#FFF3EA",
-                  color:
-                    existingDriverStatus === "approved"
-                      ? "#10B981"
-                      : existingDriverStatus === "rejected"
-                      ? "#EF4444"
-                      : "#FF5A00"
-                }}
-              >
-                <CheckCircle2 size={40} />
-              </div>
-              <h2
-                style={{
-                  fontSize: "24px",
-                  fontWeight: 900,
-                  color: "#0B1020",
-                  margin: "0 0 8px 0"
-                }}
-              >
+          </div>
+        )}
+
+        {alreadyApplied ? (
+          <div className="bg-white rounded-3xl p-8 sm:p-12 border border-[#0B1020]/8 text-center max-w-2xl mx-auto space-y-4 shadow-2xs">
+            <div
+              className={`w-16 h-16 rounded-3xl mx-auto flex items-center justify-center ${
+                existingDriverStatus === "approved"
+                  ? "bg-emerald-50 text-[#12A150]"
+                  : existingDriverStatus === "rejected"
+                  ? "bg-red-50 text-red-600"
+                  : "bg-[#FFF3EA] text-[#FF5A00]"
+              }`}
+            >
+              <CheckCircle2 className="w-9 h-9" />
+            </div>
+
+            <div className="space-y-2">
+              <h2 className="text-xl sm:text-2xl font-black text-[#0B1020]">
                 Candidature coursier déjà enregistrée
               </h2>
-              <div
-                style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: "6px",
-                  backgroundColor:
+              <div>
+                <span
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full text-xs font-black border ${
                     existingDriverStatus === "approved"
-                      ? "#ECFDF5"
+                      ? "bg-emerald-50 text-[#12A150] border-emerald-200"
                       : existingDriverStatus === "rejected"
-                      ? "#FEF2F2"
-                      : "#FFF3EA",
-                  color:
-                    existingDriverStatus === "approved"
-                      ? "#059669"
-                      : existingDriverStatus === "rejected"
-                      ? "#DC2626"
-                      : "#D97706",
-                  padding: "6px 14px",
-                  borderRadius: "9999px",
-                  fontSize: "12px",
-                  fontWeight: 800,
-                  marginBottom: "16px",
-                  border: `1px solid ${
-                    existingDriverStatus === "approved"
-                      ? "#A7F3D0"
-                      : existingDriverStatus === "rejected"
-                      ? "#FECACA"
-                      : "#FED7AA"
-                  }`
-                }}
-              >
-                <span>
+                      ? "bg-red-50 text-red-600 border-red-200"
+                      : "bg-[#FFF3EA] text-[#FF5A00] border-[#FF5A00]/20"
+                  }`}
+                >
                   {existingDriverStatus === "approved"
                     ? "Statut : Candidature validée et active"
                     : existingDriverStatus === "rejected"
@@ -483,161 +586,193 @@ export const DriverApplyPage: React.FC = () => {
                     : "Statut : En cours d'examen par l'administration"}
                 </span>
               </div>
-              <p
-                style={{
-                  fontSize: "13px",
-                  color: "#7A8194",
-                  maxWidth: "520px",
-                  margin: "0 auto 24px auto",
-                  lineHeight: 1.6
-                }}
-              >
-                Une seule demande de coursier par compte est autorisée (même en cas de refus).
-                Votre dossier a déjà été enregistré pour ce profil.
-              </p>
-              <div style={{ display: "flex", gap: "12px", justifyContent: "center" }}>
-                <Link to="/" className="apply-btn-submit" style={{ textDecoration: "none" }}>
-                  Retour à l'accueil
-                </Link>
-                {existingDriverStatus === "approved" && (
-                  <Link
-                    to="/driver"
-                    className="apply-btn-prev"
-                    style={{ textDecoration: "none" }}
-                  >
-                    Espace coursier
-                  </Link>
-                )}
-              </div>
             </div>
-          ) : isSuccess ? (
-            <div className="apply-success-box">
-              <div className="apply-success-icon">
-                <CheckCircle2 size={40} />
-              </div>
-              <h2
-                style={{
-                  fontSize: "24px",
-                  fontWeight: 900,
-                  color: "#0B1020",
-                  margin: "0 0 8px 0"
-                }}
-              >
-                Dossier en cours d'examen
-              </h2>
-              <div
-                style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: "6px",
-                  backgroundColor: "#FFF3EA",
-                  color: "#FF5A00",
-                  padding: "6px 14px",
-                  borderRadius: "9999px",
-                  fontSize: "12px",
-                  fontWeight: 800,
-                  marginBottom: "16px"
-                }}
-              >
-                <span>Statut : En attente d'approbation administrateur</span>
-              </div>
-              <p
-                style={{
-                  fontSize: "13px",
-                  color: "#7A8194",
-                  maxWidth: "520px",
-                  margin: "0 auto 24px auto",
-                  lineHeight: 1.6
-                }}
-              >
-                Merci <strong style={{ color: "#0B1020" }}>{fullName || user.name}</strong>.
-                Votre dossier a été transmis à l'équipe d'administration Foodi Agadir. Il sera
-                examiné sous 24 à 48 heures. Dès que l'administrateur aura validé votre
-                candidature, votre compte sera promu coursier et votre prochaine connexion vous
-                redirigera directement vers votre espace livreur.
-              </p>
-              <div style={{ display: "flex", gap: "12px", justifyContent: "center" }}>
-                <Link to="/" className="apply-btn-submit" style={{ textDecoration: "none" }}>
-                  Retour à l'accueil
-                </Link>
-                <Link
-                  to="/orders"
-                  className="apply-btn-prev"
-                  style={{ textDecoration: "none" }}
+
+            <p className="text-xs sm:text-sm text-[#7A8194] max-w-md mx-auto leading-relaxed">
+              Une seule candidature coursier par compte et par numéro de téléphone est autorisée.
+              Votre dossier est déjà enregistré.
+            </p>
+
+            <div className="pt-2 flex items-center justify-center gap-3 flex-wrap">
+              {existingDriverData && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleDownloadApplicationPdf(
+                      applicationRef || existingDriverData.reference || "DRV-AGD",
+                      existingDriverData
+                    )
+                  }
+                  disabled={downloadingPdf}
+                  className="foodi-btn-primary px-6 py-3 rounded-2xl text-xs font-black inline-flex items-center gap-2 cursor-pointer"
                 >
-                  Mes commandes
+                  <Download className="w-4 h-4" />
+                  <span>
+                    {downloadingPdf
+                      ? "Génération du récépissé..."
+                      : "Télécharger le récépissé PDF"}
+                  </span>
+                </button>
+              )}
+              <Link
+                to="/"
+                className="px-6 py-3 rounded-2xl bg-[#FAF8F5] hover:bg-[#0B1020]/5 border border-[#0B1020]/10 text-[#0B1020] text-xs font-black transition-colors"
+              >
+                Retour à l'accueil
+              </Link>
+              {existingDriverStatus === "approved" && (
+                <Link
+                  to="/driver"
+                  className="px-6 py-3 rounded-2xl bg-[#0B1020] text-white text-xs font-black transition-colors"
+                >
+                  Accéder à l'espace coursier
                 </Link>
-              </div>
+              )}
             </div>
-          ) : (
-            <form onSubmit={handleSubmit} className="apply-form-box">
+          </div>
+        ) : isSuccess ? (
+          <div className="bg-white rounded-3xl p-8 sm:p-12 border border-[#0B1020]/8 text-center max-w-2xl mx-auto space-y-5 shadow-2xs apply-step-anim">
+            <div className="w-16 h-16 rounded-3xl bg-emerald-50 text-[#12A150] mx-auto flex items-center justify-center">
+              <CheckCircle2 className="w-9 h-9" />
+            </div>
+
+            <div className="space-y-2">
+              <h2 className="text-xl sm:text-2xl font-black text-[#0B1020]">
+                Dossier transmis & e-mail vérifié
+              </h2>
+              <span className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-[#FFF3EA] text-[#FF5A00] text-xs font-black">
+                Réf. Dossier : {applicationRef} • En attente de validation
+              </span>
+            </div>
+
+            <p className="text-xs sm:text-sm text-[#7A8194] max-w-lg mx-auto leading-relaxed">
+              Merci <strong className="text-[#0B1020]">{fullName}</strong>. Votre candidature
+              coursier a bien été enregistrée après vérification de{" "}
+              <strong className="text-[#0B1020]">{email}</strong>. Vos pièces d'identité sont
+              stockées dans un coffre privé sécurisé. Conservez votre récépissé officiel ci-dessous.
+            </p>
+
+            <div className="pt-2 flex items-center justify-center gap-3 flex-wrap">
+              <button
+                type="button"
+                onClick={() => handleDownloadApplicationPdf()}
+                disabled={downloadingPdf}
+                className="foodi-btn-primary px-6 py-3 rounded-2xl text-xs font-black inline-flex items-center gap-2 cursor-pointer shadow-sm"
+              >
+                <Download className="w-4 h-4" />
+                <span>
+                  {downloadingPdf
+                    ? "Génération du récépissé..."
+                    : "Télécharger le récépissé PDF"}
+                </span>
+              </button>
+              <Link
+                to="/"
+                className="px-6 py-3 rounded-2xl bg-[#FAF8F5] hover:bg-[#0B1020]/5 border border-[#0B1020]/10 text-[#0B1020] text-xs font-black transition-colors"
+              >
+                Retour à l'accueil
+              </Link>
+            </div>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            <form
+              onSubmit={handleSubmit}
+              className="lg:col-span-8 bg-white rounded-3xl p-5 sm:p-7 border border-[#0B1020]/8 shadow-2xs space-y-6"
+            >
               {errorMessage && (
-                <div className="apply-error-banner">
-                  <AlertCircle size={18} />
+                <div className="p-3.5 rounded-2xl bg-red-50 border border-red-200 text-red-700 text-xs font-bold flex items-center gap-2.5">
+                  <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
                   <span>{errorMessage}</span>
                 </div>
               )}
 
               {currentStep === 1 && (
-                <div>
-                  <div className="apply-section-header">
-                    <h2 className="apply-section-title">
-                      <User color="#FF5A00" size={20} />
-                      Étape 1 : Informations Générales
+                <div key="step-1" className="space-y-5 apply-step-anim">
+                  <div className="pb-4 border-b border-[#0B1020]/8">
+                    <h2 className="text-base sm:text-lg font-black text-[#0B1020] flex items-center gap-2">
+                      <User className="w-5 h-5 text-[#FF5A00]" />
+                      <span>Étape 1 : Identité & Coordonnées</span>
                     </h2>
-                    <p className="apply-section-desc">
-                      Renseignez vos coordonnées de contact et informations personnelles
-                      obligatoires.
+                    <p className="text-xs text-[#7A8194] mt-0.5">
+                      Renseignez vos coordonnées personnelles, votre CIN et votre numéro de permis.
                     </p>
                   </div>
 
-                  <div className="apply-grid-2">
-                    <div className="apply-form-group">
-                      <label className="apply-label">Nom et prénom *</label>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs font-black text-[#0B1020] mb-1.5">
+                        Nom et prénom *
+                      </label>
                       <input
                         type="text"
                         value={fullName}
                         onChange={(e) => setFullName(e.target.value)}
                         placeholder="Ex: Yassine El Amrani"
                         required
-                        className="apply-input"
+                        className={inputClass}
                       />
                     </div>
 
-                    <div className="apply-form-group">
-                      <label className="apply-label">Numéro de téléphone *</label>
+                    <div>
+                      <label className="block text-xs font-black text-[#0B1020] mb-1.5">
+                        Numéro de téléphone *
+                      </label>
                       <input
                         type="tel"
                         value={phone}
                         onChange={(e) => setPhone(e.target.value)}
-                        placeholder="Ex: 06 12 34 56 78"
+                        placeholder="+212 6 XX XX XX XX"
                         required
-                        className="apply-input"
+                        className={inputClass}
                       />
                     </div>
 
-                    <div className="apply-form-group">
-                      <label className="apply-label">Adresse Email *</label>
+                    <div>
+                      <label className="block text-xs font-black text-[#0B1020] mb-1.5">
+                        Adresse e-mail (vérifiée à l'étape 4) *
+                      </label>
                       <input
                         type="email"
                         value={email}
-                        onChange={(e) => setEmail(e.target.value)}
-                        placeholder="Ex: yassine@gmail.com"
+                        onChange={(e) => {
+                          setEmail(e.target.value);
+                          if (emailVerified) {
+                            setEmailVerified(false);
+                            setTriggerOtpAutoSend(false);
+                          }
+                        }}
+                        placeholder="yassine@gmail.com"
                         required
-                        className="apply-input"
+                        className={inputClass}
                       />
                     </div>
 
-                    <div className="apply-form-group">
-                      <label className="apply-label">Numéro CIN *</label>
+                    <div>
+                      <label className="block text-xs font-black text-[#0B1020] mb-1.5">
+                        Numéro CIN *
+                      </label>
                       <input
                         type="text"
                         value={cinNumber}
-                        onChange={(e) => setCinNumber(e.target.value)}
+                        onChange={(e) => setCinNumber(e.target.value.toUpperCase())}
                         placeholder="Ex: JC123456"
                         required
-                        className="apply-input"
-                        style={{ textTransform: "uppercase" }}
+                        className={inputClass}
+                      />
+                    </div>
+
+                    <div className="sm:col-span-2">
+                      <label className="block text-xs font-black text-[#0B1020] mb-1.5">
+                        Numéro de permis de conduire *
+                      </label>
+                      <input
+                        type="text"
+                        value={licenseNumber}
+                        onChange={(e) => setLicenseNumber(e.target.value.toUpperCase())}
+                        placeholder="Ex: 12/345678"
+                        required
+                        className={inputClass}
                       />
                     </div>
                   </div>
@@ -645,213 +780,316 @@ export const DriverApplyPage: React.FC = () => {
               )}
 
               {currentStep === 2 && (
-                <div>
-                  <div className="apply-section-header">
-                    <h2 className="apply-section-title">
-                      <FileText color="#FF5A00" size={20} />
-                      Étape 2 : Profil & Pièces d'identité
+                <div key="step-2" className="space-y-5 apply-step-anim">
+                  <div className="pb-4 border-b border-[#0B1020]/8">
+                    <h2 className="text-base sm:text-lg font-black text-[#0B1020] flex items-center gap-2">
+                      <FileText className="w-5 h-5 text-[#FF5A00]" />
+                      <span>Étape 2 : Photo de Profil & Pièces d'Identité</span>
                     </h2>
-                    <p className="apply-section-desc">
-                      Téléchargez votre photo de profil ainsi que vos pièces justificatives
-                      obligatoires.
+                    <p className="text-xs text-[#7A8194] mt-0.5">
+                      Images PNG ou JPG uniquement (1,5 Mo max). Chaque fichier est contrôlé et ré-encodé sur le serveur.
                     </p>
                   </div>
 
-                  <div className="apply-grid-2">
+                  <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-bold flex items-center gap-2.5">
+                    <ShieldCheck className="w-4 h-4 text-[#12A150] shrink-0" />
+                    <span>
+                      Sécurité anti-malware & stockage privé : vos documents sont purifiés puis isolés hors du dossier public.
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                     {renderUploadBox(
-                      "Photo de profil (visage net) *",
+                      "Photo de profil *",
+                      "Importer la photo",
                       avatarPreview,
-                      setAvatarPreview,
-                      "Cliquer pour téléverser votre photo de profil"
+                      setAvatarPreview
                     )}
 
                     {renderUploadBox(
-                      "Photo CIN (Recto / Verso) *",
+                      "Photo CIN *",
+                      "Importer la CIN",
                       cinPhotoPreview,
-                      setCinPhotoPreview,
-                      "Cliquer pour téléverser votre carte CIN"
+                      setCinPhotoPreview
                     )}
 
-                    <div className="apply-form-group apply-col-full">
-                      <label className="apply-label">Numéro de permis de conduire *</label>
-                      <input
-                        type="text"
-                        value={licenseNumber}
-                        onChange={(e) => setLicenseNumber(e.target.value)}
-                        placeholder="Ex: 12/345678"
-                        required
-                        className="apply-input"
-                        style={{ textTransform: "uppercase" }}
-                      />
-                    </div>
-
-                    <div className="apply-col-full">
-                      {renderUploadBox(
-                        "Photo du permis de conduire *",
-                        licensePhotoPreview,
-                        setLicensePhotoPreview,
-                        "Cliquer pour téléverser votre permis de conduire"
-                      )}
-                    </div>
+                    {renderUploadBox(
+                      "Permis de conduire *",
+                      "Importer le permis",
+                      licensePhotoPreview,
+                      setLicensePhotoPreview
+                    )}
                   </div>
                 </div>
               )}
 
               {currentStep === 3 && (
-                <div>
-                  <div className="apply-section-header">
-                    <h2 className="apply-section-title">
-                      <Bike color="#FF5A00" size={20} />
-                      Étape 3 : Moto & Documents
+                <div key="step-3" className="space-y-5 apply-step-anim">
+                  <div className="pb-4 border-b border-[#0B1020]/8">
+                    <h2 className="text-base sm:text-lg font-black text-[#0B1020] flex items-center gap-2">
+                      <Bike className="w-5 h-5 text-[#FF5A00]" />
+                      <span>Étape 3 : Moto & Documents du Véhicule</span>
                     </h2>
-                    <p className="apply-section-desc">
-                      Seules les motos sont acceptées. Renseignez les détails et téléversez les
-                      photos obligatoires.
+                    <p className="text-xs text-[#7A8194] mt-0.5">
+                      Seules les motos sont acceptées pour les livraisons sur Agadir (PNG/JPG max 1,5 Mo).
                     </p>
                   </div>
 
-                  <div className="apply-form-group" style={{ marginBottom: "16px" }}>
-                    <label className="apply-label">Type de véhicule accepté *</label>
-                    <div style={{ maxWidth: "340px" }}>
-                      <div
-                        className="apply-vehicle-option selected"
-                        style={{
-                          cursor: "default",
-                          flexDirection: "row",
-                          alignItems: "center",
-                          justifyContent: "flex-start",
-                          gap: "14px",
-                          padding: "14px 20px"
-                        }}
-                      >
-                        <span style={{ fontSize: "28px" }}>🏍️</span>
-                        <div style={{ textAlign: "left" }}>
-                          <span
-                            style={{
-                              fontSize: "14px",
-                              fontWeight: 900,
-                              color: "#FF5A00",
-                              display: "block"
-                            }}
-                          >
-                            Moto
-                          </span>
-                          <span style={{ fontSize: "11px", color: "#7A8194" }}>
-                            Seul véhicule accepté pour les livraisons
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="apply-grid-3">
-                    <div className="apply-form-group">
-                      <label className="apply-label">Marque de la moto *</label>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <div>
+                      <label className="block text-xs font-black text-[#0B1020] mb-1.5">
+                        Marque de la moto *
+                      </label>
                       <input
                         type="text"
                         value={vehicleBrand}
                         onChange={(e) => setVehicleBrand(e.target.value)}
-                        placeholder="Ex: Yamaha, Honda, Peugeot..."
+                        placeholder="Ex: Yamaha, Honda..."
                         required
-                        className="apply-input"
+                        className={inputClass}
                       />
                     </div>
 
-                    <div className="apply-form-group">
-                      <label className="apply-label">Modèle de la moto *</label>
+                    <div>
+                      <label className="block text-xs font-black text-[#0B1020] mb-1.5">
+                        Modèle de la moto *
+                      </label>
                       <input
                         type="text"
                         value={vehicleModel}
                         onChange={(e) => setVehicleModel(e.target.value)}
-                        placeholder="Ex: Kisbee, Jog, SH, TMAX..."
+                        placeholder="Ex: Kisbee, SH, TMAX..."
                         required
-                        className="apply-input"
+                        className={inputClass}
                       />
                     </div>
 
-                    <div className="apply-form-group">
-                      <label className="apply-label">Plaque / Matricule *</label>
+                    <div>
+                      <label className="block text-xs font-black text-[#0B1020] mb-1.5">
+                        Plaque / Matricule *
+                      </label>
                       <input
                         type="text"
                         value={licensePlate}
-                        onChange={(e) => setLicensePlate(e.target.value)}
+                        onChange={(e) => setLicensePlate(e.target.value.toUpperCase())}
                         placeholder="Ex: 12345-A-33"
                         required
-                        className="apply-input"
-                        style={{ textTransform: "uppercase" }}
+                        className={inputClass}
                       />
                     </div>
                   </div>
 
-                  <div className="apply-grid-2" style={{ marginTop: "16px" }}>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     {renderUploadBox(
-                      "Photo de votre moto *",
+                      "Photo de la moto *",
+                      "Importer photo moto",
                       vehiclePhotoPreview,
-                      setVehiclePhotoPreview,
-                      "Cliquer pour téléverser la photo de votre moto"
+                      setVehiclePhotoPreview
                     )}
 
                     {renderUploadBox(
-                      "Photo Carte Grise ou Assurance *",
+                      "Carte Grise / Assurance *",
+                      "Importer justificatif",
                       regCardPreview,
-                      setRegCardPreview,
-                      "Cliquer pour téléverser la carte grise / assurance"
+                      setRegCardPreview
                     )}
                   </div>
                 </div>
               )}
 
-              <div className="apply-nav-bar">
+              {currentStep === 4 && (
+                <div key="step-4" className="space-y-5 apply-step-anim">
+                  <div className="pb-4 border-b border-[#0B1020]/8">
+                    <h2 className="text-base sm:text-lg font-black text-[#0B1020] flex items-center gap-2">
+                      <ShieldCheck className="w-5 h-5 text-[#FF5A00]" />
+                      <span>Étape 4 : Vérification E-mail & Récapitulatif</span>
+                    </h2>
+                    <p className="text-xs text-[#7A8194] mt-0.5">
+                      Validez votre adresse e-mail via le code OTP avant le dépôt officiel.
+                    </p>
+                  </div>
+
+                  <EmailOtpVerificationBox
+                    userId={user.id}
+                    name={fullName}
+                    email={email}
+                    type="driver_application"
+                    verified={emailVerified}
+                    onVerified={() => setEmailVerified(true)}
+                    onError={setErrorMessage}
+                    autoSendKey={triggerOtpAutoSend}
+                  />
+
+                  <div className="p-4 rounded-2xl bg-[#FAF8F5] border border-[#0B1020]/8 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                    <div>
+                      <span className="text-[10px] font-black uppercase text-[#7A8194] block">
+                        Candidat
+                      </span>
+                      <span className="font-black text-[#0B1020]">
+                        {fullName} ({cinNumber})
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] font-black uppercase text-[#7A8194] block">
+                        Téléphone
+                      </span>
+                      <span className="font-black text-[#0B1020]">{phone}</span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] font-black uppercase text-[#7A8194] block">
+                        Permis de conduire
+                      </span>
+                      <span className="font-black text-[#0B1020]">{licenseNumber}</span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] font-black uppercase text-[#7A8194] block">
+                        Moto & Matricule
+                      </span>
+                      <span className="font-black text-[#0B1020]">
+                        {vehicleBrand} {vehicleModel} — {licensePlate}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <div className="pt-4 border-t border-[#0B1020]/8 flex items-center justify-between gap-3">
                 {currentStep > 1 ? (
                   <button
                     type="button"
                     onClick={handlePrev}
-                    className="apply-btn-prev"
+                    className="px-5 py-3 rounded-2xl bg-[#FAF8F5] hover:bg-[#0B1020]/5 border border-[#0B1020]/10 text-[#0B1020] text-xs font-black inline-flex items-center gap-2 transition-colors cursor-pointer"
                   >
-                    <ArrowLeft size={15} />
+                    <ArrowLeft className="w-4 h-4" />
                     <span>Précédent</span>
                   </button>
                 ) : (
                   <div />
                 )}
 
-                {currentStep < 3 ? (
+                {currentStep < 4 ? (
                   <button
                     type="button"
                     onClick={handleNext}
-                    className="apply-btn-next"
+                    className="foodi-btn-primary px-6 py-3 rounded-2xl text-xs font-black inline-flex items-center gap-2 cursor-pointer shadow-xs"
                   >
                     <span>Étape suivante</span>
-                    <ArrowRight size={15} />
+                    <ArrowRight className="w-4 h-4" />
                   </button>
                 ) : (
                   <button
                     type="submit"
-                    disabled={isSubmitting || !isAllFilled}
-                    className="apply-btn-submit"
-                    style={{
-                      opacity: isAllFilled ? 1 : 0.65,
-                      cursor: isAllFilled ? "pointer" : "not-allowed"
-                    }}
+                    disabled={isSubmitting || !emailVerified}
+                    className="foodi-btn-primary px-6 py-3 rounded-2xl text-xs font-black inline-flex items-center gap-2 disabled:opacity-55 cursor-pointer shadow-xs"
                   >
                     {isSubmitting ? (
                       <>
-                        <Loader2 size={15} className="animate-spin" />
-                        <span>Envoi en cours...</span>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>Envoi du dossier...</span>
                       </>
                     ) : (
                       <>
-                        <Send size={15} />
-                        <span>Envoyer ma candidature</span>
+                        <Send className="w-4 h-4" />
+                        <span>Transmettre ma candidature</span>
                       </>
                     )}
                   </button>
                 )}
               </div>
             </form>
-          )}
-        </main>
-      </div>
+
+            <aside className="lg:col-span-4 space-y-4 lg:sticky lg:top-20">
+              <div className="bg-white rounded-3xl p-5 border border-[#0B1020]/8 shadow-2xs space-y-4">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-black uppercase tracking-wider text-[#7A8194]">
+                    Aperçu Badge Coursier
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full bg-[#FFF3EA] text-[#FF5A00] text-[10px] font-black">
+                    Étape {currentStep}/4
+                  </span>
+                </div>
+
+                <div className="rounded-2xl overflow-hidden border border-[#0B1020]/8 bg-[#FAF8F5]">
+                  <div className="h-24 bg-[#0B1020]/10 relative">
+                    {vehiclePhotoPreview ? (
+                      <img
+                        src={vehiclePhotoPreview}
+                        alt="Moto"
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <div className="w-full h-full flex items-center justify-center text-[11px] font-bold text-[#7A8194]">
+                        Photo de votre moto
+                      </div>
+                    )}
+                  </div>
+                  <div className="p-3.5 relative">
+                    <div className="w-12 h-12 rounded-full bg-white border-2 border-white shadow-xs overflow-hidden -mt-9 mb-2 flex items-center justify-center">
+                      {avatarPreview ? (
+                        <img
+                          src={avatarPreview}
+                          alt="Profil"
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <User className="w-5 h-5 text-[#FF5A00]" />
+                      )}
+                    </div>
+                    <h3 className="font-black text-sm text-[#0B1020] truncate">
+                      {fullName.trim() || "Nom du coursier"}
+                    </h3>
+                    <p className="text-[11px] text-[#7A8194] font-semibold mt-0.5 flex items-center gap-1 truncate">
+                      <Bike className="w-3 h-3 text-[#FF5A00] shrink-0" />
+                      <span>
+                        {vehicleBrand || vehicleModel
+                          ? `${vehicleBrand} ${vehicleModel}`.trim()
+                          : "Moto partenaire"}{" "}
+                        {licensePlate ? `• ${licensePlate}` : ""}
+                      </span>
+                    </p>
+                    <div className="mt-2.5 pt-2.5 border-t border-[#0B1020]/6 flex items-center justify-between text-[11px] font-bold text-[#7A8194]">
+                      <span>Zone : Agadir</span>
+                      <span>Permis : {licenseNumber || "—"}</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="bg-white rounded-3xl p-5 border border-[#0B1020]/8 shadow-2xs space-y-3.5">
+                <h3 className="text-xs font-black uppercase tracking-wider text-[#0B1020]">
+                  Avantages flotte Foodi
+                </h3>
+                <ul className="space-y-2.5 text-xs text-[#3B4256] font-medium">
+                  <li className="flex items-start gap-2.5">
+                    <CheckCircle2 className="w-4 h-4 text-[#12A150] shrink-0 mt-0.5" />
+                    <span>Liberté totale de connexion et suivi GPS en temps réel.</span>
+                  </li>
+                  <li className="flex items-start gap-2.5">
+                    <CheckCircle2 className="w-4 h-4 text-[#12A150] shrink-0 mt-0.5" />
+                    <span>Justificatifs vérifiés et stockés dans un espace privé chiffré.</span>
+                  </li>
+                  <li className="flex items-start gap-2.5">
+                    <CheckCircle2 className="w-4 h-4 text-[#12A150] shrink-0 mt-0.5" />
+                    <span>Validation sous 24 à 48h après vérification de votre e-mail.</span>
+                  </li>
+                </ul>
+                {phone && (
+                  <div className="pt-2 border-t border-[#0B1020]/6 flex items-center gap-2 text-[11px] font-bold text-[#7A8194]">
+                    <Phone className="w-3.5 h-3.5 text-[#FF5A00]" />
+                    <span>Contact dossier : {phone}</span>
+                  </div>
+                )}
+                {cinNumber && (
+                  <div className="flex items-center gap-2 text-[11px] font-bold text-[#7A8194]">
+                    <CreditCard className="w-3.5 h-3.5 text-[#FF5A00]" />
+                    <span>CIN : {cinNumber}</span>
+                  </div>
+                )}
+              </div>
+            </aside>
+          </div>
+        )}
+      </main>
 
       <Footer />
     </div>
