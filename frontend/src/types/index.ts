@@ -138,13 +138,14 @@ export interface UserAddress {
   isDefault: boolean;
 }
 
+export type UserRole = "client" | "driver" | "restaurant" | "admin";
 export interface UserProfile {
   id?: string | number;
   name: string;
   phone: string;
   email: string;
   isLoggedIn: boolean;
-  role?: "client" | "driver" | "restaurant" | "admin";
+  role?: UserRole;
   /** Assigned branch ID when logged in as a specific branch account */
   branchId?: string;
   notifyTracking?: boolean;

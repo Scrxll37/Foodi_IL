@@ -8,6 +8,7 @@ import { RestaurantDetailPage } from "./pages/RestaurantDetailPage";
 import { MyAddressPage } from "./pages/MyAddressPage";
 import { LoginPage } from "./pages/LoginPage";
 import { RegisterPage } from "./pages/RegisterPage";
+import { ResetPasswordPage } from "./pages/ResetPasswordPage";
 import { DashboardPage } from "./pages/DashboardPage";
 import { OrdersPage } from "./pages/OrdersPage";
 import { OrderConfirmationPage } from "./pages/OrderConfirmationPage";
@@ -22,7 +23,7 @@ import { CartDrawer } from "./components/CartDrawer";
 import { NotificationDrawer } from "./components/NotificationDrawer";
 import { ScrollToTop } from "./components/ScrollToTop";
 
-const getHomeForRole = (role: UserRole): string => {
+const getHomeForRole = (role?: UserRole): string => {
   switch (role) {
     case "driver":
       return "/driver";
@@ -34,6 +35,12 @@ const getHomeForRole = (role: UserRole): string => {
       return "/";
   }
 };
+
+interface RoleRouteProps {
+  children: React.ReactElement;
+  allowedRoles: Array<UserRole | "guest">;
+  requireAuth?: boolean;
+}
 
 interface RoleRouteProps {
   children: React.ReactElement;
@@ -54,12 +61,13 @@ const RoleRoute: React.FC<RoleRouteProps> = ({
     return <Navigate to={`/login?redirect=${redirectTarget}`} replace />;
   }
 
-  const currentRole: UserRole | "guest" = user.isLoggedIn ? user.role : "guest";
+  const effectiveRole: UserRole = user.role ?? "client";
+  const currentRole: UserRole | "guest" = user.isLoggedIn ? effectiveRole : "guest";
 
   // Allow admin to preview a restaurant storefront via ?preview=1
   const isAdminPreview =
     user.isLoggedIn &&
-    user.role === "admin" &&
+    effectiveRole === "admin" &&
     location.pathname.startsWith("/restaurants/") &&
     new URLSearchParams(location.search).get("preview") === "1";
 
@@ -68,7 +76,7 @@ const RoleRoute: React.FC<RoleRouteProps> = ({
   }
 
   if (!allowedRoles.includes(currentRole)) {
-    return <Navigate to={user.isLoggedIn ? getHomeForRole(user.role) : "/login"} replace />;
+    return <Navigate to={user.isLoggedIn ? getHomeForRole(effectiveRole) : "/login"} replace />;
   }
 
   return children;
@@ -118,7 +126,7 @@ export const App: React.FC = () => {
             }
           />
 
-          {/* Auth Pages: Guests only */}
+          {/* Auth Pages */}
           <Route
             path="/login"
             element={
@@ -135,6 +143,8 @@ export const App: React.FC = () => {
               </GuestOnlyRoute>
             }
           />
+          <Route path="/reset-password" element={<ResetPasswordPage />} />
+          <Route path="/password/reset" element={<ResetPasswordPage />} />
 
           {/* Partner & Courier Application Pages: Clients only */}
           <Route
