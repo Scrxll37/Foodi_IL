@@ -8,6 +8,8 @@ use App\Http\Controllers\Api\RestaurantController;
 use App\Http\Controllers\Api\CustomerAddressController;
 use App\Http\Controllers\Api\OrderController;
 use App\Http\Controllers\Api\PartnerApplicationController;
+use App\Http\Controllers\Api\DriverPdfController;
+use App\Http\Controllers\Api\OrderDispatchController;
 use App\Http\Controllers\Api\RestaurantReportController;
 use App\Http\Controllers\Api\DriverDispatchController;
 use App\Models\PlatformSetting;
@@ -41,6 +43,7 @@ Route::get('/restaurants/{idOrSlug}', [RestaurantController::class, 'show']);
 Route::post('/restaurants/update', [RestaurantController::class, 'update']);
 Route::post('/restaurant/reports/statistics-pdf', [RestaurantReportController::class, 'exportStatisticsPdf']);
 Route::post('/restaurant/reports/receipt-pdf', [RestaurantReportController::class, 'exportReceiptPdf']);
+Route::post('/restaurant/reports/application-pdf', [RestaurantReportController::class, 'exportApplicationPdf']);
 Route::match(['post', 'put', 'patch'], '/restaurants/{id}', [RestaurantController::class, 'update']);
 
 
@@ -52,6 +55,7 @@ Route::post('/orders', [OrderController::class, 'store']);
 Route::post('/orders/update', [OrderController::class, 'updateStatus']);
 Route::post('/orders/discard', [OrderController::class, 'discard']);
 Route::get('/orders/track/{token}', [OrderController::class, 'track']);
+Route::post('/orders/{id}/search-driver', [OrderDispatchController::class, 'searchDriver']);
 
 Route::post('/orders/pending-request', [OrderController::class, 'createPendingRequest']);
 Route::get('/orders/pending-request/{requestId}', [OrderController::class, 'checkPendingRequest']);
@@ -88,3 +92,5 @@ Route::post('/driver/offers/{id}/decline', [DriverDispatchController::class, 'de
 Route::post('/driver/orders/{id}/arrive', [DriverDispatchController::class, 'markArrived']);
 Route::post('/driver/orders/{id}/pickup', [DriverDispatchController::class, 'confirmPickupWithCode']);
 Route::post('/driver/orders/{id}/deliver', [DriverDispatchController::class, 'markDelivered']);
+Route::get('/driver/orders/{orderId}/receipt-pdf', [DriverPdfController::class, 'downloadReceipt']);
+Route::get('/driver/statement-pdf', [DriverPdfController::class, 'downloadStatement']);

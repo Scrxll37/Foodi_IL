@@ -94,6 +94,35 @@ export interface CartItem {
   selectedOptions?: Record<string, string>;
 }
 
+
+export interface DeliveryHistoryItem {
+  id: string;
+  loadNum: string;
+  status: "in_transit" | "delivered";
+  statusLabel: string;
+  restaurantName: string;
+  restaurantLogo: string;
+  restaurantAddress: string;
+  neighborhood: string;
+  customerName: string;
+  customerPhone: string;
+  customerAddress: string;
+  distanceKmNum: number;
+  distance: string;
+  dateStr: string;
+  time: string;
+  duration: string;
+  baseFee: number;
+  distanceBonus: number;
+  earned: number;
+  steps: Array<{
+    title: string;
+    location: string;
+    time: string;
+    status: "completed" | "current" | "pending";
+  }>;
+}
+
 export interface UserAddress {
   id: string;
   type: "apartment" | "house" | "office" | "other";

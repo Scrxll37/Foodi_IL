@@ -16,7 +16,9 @@ use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
 class OrderController extends Controller
@@ -363,104 +365,400 @@ class OrderController extends Controller
                 'message' => 'Client non identifié. Veuillez vous connecter.',
             ], 401);
         }
-        $customerUser = User::find($customerId);
 
-        $orderNumber = !empty($data['id']) ? $data['id'] : ('CMD-AGD-' . mt_rand(1000, 9999));
-        $token = !empty($data['token']) ? $data['token'] : ('trk_' . Str::random(32));
-        $pickupPin = str_pad((string) mt_rand(0, 9999), 4, '0', STR_PAD_LEFT);
+        $incomingToken = !empty($data['token'])
+            ? (string) $data['token']
+            : (!empty($data['requestId']) ? (string) $data['requestId'] : '');
+        $incomingOrderNumber = !empty($data['id']) ? (string) $data['id'] : '';
 
-        $isAutoAccept = (bool) (
-            ($branchModel?->auto_accept_orders ?? false)
-            || ($restaurant->auto_accept_orders ?? false)
-            || ($data['status'] ?? '') === 'accepted'
-        );
+        // Build deterministic idempotency key for rapid double-clicks (same customer + restaurant + items within 15s)
+        $fingerprint = sha1(json_encode([
+            'c' => $customerId,
+            'r' => $restaurant->id,
+            'b' => $branchId,
+            's' => round($itemsSubtotal, 2),
+            'i' => array_map(fn ($x) => [$x['dishId'], $x['name'], $x['quantity'], $x['price']], $normalizedItems),
+        ]));
+        $lockKey = 'order_submit_lock:' . ($incomingToken !== '' ? $incomingToken : $fingerprint);
 
-        $cookingTime = (int) ($data['cookingTime'] ?? ($restaurant->estimated_prep_time_minutes ?? 15));
-        $travelTime = (int) ($data['travelTime'] ?? 10);
+        return Cache::lock($lockKey, 10)->block(5, function () use (
+            $data,
+            $restaurant,
+            $branchId,
+            $branchModel,
+            $effectiveShop,
+            $neighborhood,
+            $street,
+            $building,
+            $floor,
+            $door,
+            $instructions,
+            $lat,
+            $lng,
+            $normalizedItems,
+            $itemsSubtotal,
+            $deliveryFee,
+            $smallOrderFee,
+            $tipAmount,
+            $totalAmount,
+            $customerId,
+            $incomingToken,
+            $incomingOrderNumber
+        ) {
+            // 1. Check if this order already exists in DB (by token, order_number, or identical order within 15s)
+            $existingDbOrder = Order::where(function ($q) use ($incomingToken, $incomingOrderNumber, $customerId, $restaurant, $itemsSubtotal) {
+                if ($incomingToken !== '') {
+                    $q->where('token', $incomingToken);
+                }
+                if ($incomingOrderNumber !== '') {
+                    $q->orWhere('order_number', $incomingOrderNumber);
+                }
+                if ($incomingToken === '' && $incomingOrderNumber === '') {
+                    $q->where('customer_id', $customerId)
+                      ->where('restaurant_id', $restaurant->id)
+                      ->where('items_subtotal', $itemsSubtotal)
+                      ->where('created_at', '>=', now()->subSeconds(15));
+                }
+            })
+            ->with(['restaurant', 'branch', 'customer', 'items.options', 'items.menuItem', 'delivery.driver.driverProfile'])
+            ->first();
 
-        $orderRecord = [
-            'id' => $orderNumber,
-            'dbId' => null,
-            'token' => $token,
-            'isPendingConfirmation' => !$isAutoAccept,
-            'expiresAt' => time() + 75,
-            'customerId' => $customerId,
-            'restaurantId' => (string) $restaurant->id,
-            'branchId' => $branchId ? (string) $branchId : null,
-            'restaurantName' => $restaurant->name ?? 'Restaurant Foodi',
-            'shopBranchName' => $branchModel?->branch_name ?? $branchModel?->name ?? null,
-            'restaurantLogo' => $restaurant->logo_path ?? '/images/restaurants/McDonalds.png',
-            'neighborhood' => $neighborhood ?: 'Agadir',
-            'street' => $street,
-            'buildingNameNumber' => $building,
-            'floorNumber' => $floor,
-            'doorNumber' => $door,
-            'date' => now()->format('d/m/Y à H:i'),
-            'deliveredAt' => null,
-            'rawStatus' => $isAutoAccept ? 'accepted' : 'pending',
-            'delivery_status' => $isAutoAccept ? 'searching_courier' : 'unassigned',
-            'status' => $isAutoAccept ? 'searching_driver' : 'pending_confirmation',
-            'statusLabel' => $isAutoAccept
-                ? 'Restaurant confirmé ! Recherche du livreur le plus proche...'
-                : 'En attente de confirmation du restaurant...',
-            'cookingTime' => $cookingTime,
-            'travelTime' => $travelTime,
-            'totalTime' => $cookingTime + $travelTime,
-            'customerName' => $data['customerName'] ?? ($customerUser?->name ?? 'Client Foodi'),
-            'customerPhone' => $data['customerPhone'] ?? ($customerUser?->phone_number ?? ''),
-            'courierId' => null,
-            'driver_id' => null,
-            'courierName' => null,
-            'courierPhone' => null,
-            'courierVehicle' => null,
-            'courierPhoto' => '/images/ui/driver-reference.jpg',
-            'courierLat' => (float) ($effectiveShop->latitude ?? 30.4180) - 0.005,
-            'courierLng' => (float) ($effectiveShop->longitude ?? -9.5580) + 0.004,
-            'shopLat' => (float) ($effectiveShop->latitude ?? 30.4278),
-            'shopLng' => (float) ($effectiveShop->longitude ?? -9.5981),
-            'shopNeighborhood' => $effectiveShop->neighborhood ?? 'Agadir',
-            'lat' => $lat,
-            'lng' => $lng,
-            'instructions' => $instructions,
-            'pickupVerificationCode' => $pickupPin,
-            'driverArrivedAt' => null,
-            'paymentMethod' => $data['paymentMethod'] ?? 'card',
-            'paymentLabel' => ($data['paymentMethod'] ?? 'card') === 'cash'
-                ? 'Espèces à la livraison'
-                : 'Paiement sécurisé Foodi',
-            'subtotal' => $itemsSubtotal,
-            'deliveryFee' => $deliveryFee,
-            'smallOrderFee' => $smallOrderFee,
-            'tipAmount' => $tipAmount,
-            'total' => $totalAmount,
-            'address' => trim("{$neighborhood}, {$street} " . ($floor ? "Étage {$floor}" : '')),
-            'items' => $normalizedItems,
-            'createdAt' => (int) round(microtime(true) * 1000),
-        ];
+            if ($existingDbOrder) {
+                $formatted = $this->formatOrderRecord($existingDbOrder);
+                return response()->json([
+                    'success' => true,
+                    'status' => 'success',
+                    'message' => 'Commande déjà enregistrée.',
+                    'order' => $formatted,
+                    'data' => $formatted,
+                ], 200);
+            }
 
-        if ($isAutoAccept) {
-            $order = $this->persistConfirmedOrderToDatabase($orderRecord);
-            $order->load(['restaurant', 'branch', 'customer', 'items.options', 'items.menuItem', 'delivery.driver.driverProfile']);
-            $formatted = $this->formatOrderRecord($order);
+            // 2. Check if an identical pending request already exists in storage
+            if ($incomingToken !== '') {
+                $existingPending = $this->readPendingOrder($incomingToken);
+                if ($existingPending) {
+                    return response()->json([
+                        'success' => true,
+                        'status' => 'success',
+                        'message' => 'En attente de confirmation du restaurant',
+                        'order' => $existingPending,
+                        'data' => $existingPending,
+                    ], 200);
+                }
+            }
+
+            foreach ($this->listAllPendingOrders() as $candidate) {
+                if ($incomingOrderNumber !== '' && ($candidate['id'] ?? '') === $incomingOrderNumber) {
+                    return response()->json([
+                        'success' => true,
+                        'status' => 'success',
+                        'message' => 'En attente de confirmation du restaurant',
+                        'order' => $candidate,
+                        'data' => $candidate,
+                    ], 200);
+                }
+                $ageMs = (int) round(microtime(true) * 1000) - (int) ($candidate['createdAt'] ?? 0);
+                if (
+                    $ageMs >= 0 && $ageMs <= 15000 &&
+                    (int) ($candidate['customerId'] ?? 0) === $customerId &&
+                    (string) ($candidate['restaurantId'] ?? '') === (string) $restaurant->id &&
+                    abs((float) ($candidate['subtotal'] ?? 0) - $itemsSubtotal) < 0.01
+                ) {
+                    return response()->json([
+                        'success' => true,
+                        'status' => 'success',
+                        'message' => 'En attente de confirmation du restaurant',
+                        'order' => $candidate,
+                        'data' => $candidate,
+                    ], 200);
+                }
+            }
+
+            $customerUser = User::find($customerId);
+            $orderNumber = $incomingOrderNumber !== '' ? $incomingOrderNumber : ('CMD-AGD-' . mt_rand(1000, 9999));
+            $token = $incomingToken !== '' ? $incomingToken : ('trk_' . Str::random(32));
+            $pickupPin = str_pad((string) mt_rand(0, 9999), 4, '0', STR_PAD_LEFT);
+
+            $isAutoAccept = empty($data['forcePending']) && (bool) (
+                ($branchModel?->auto_accept_orders ?? false)
+                || ($restaurant->auto_accept_orders ?? false)
+                || ($data['status'] ?? '') === 'accepted'
+            );
+
+            $cookingTime = (int) ($data['cookingTime'] ?? ($restaurant->estimated_prep_time_minutes ?? 15));
+            $travelTime = (int) ($data['travelTime'] ?? 10);
+
+            $orderRecord = [
+                'id' => $orderNumber,
+                'dbId' => null,
+                'token' => $token,
+                'requestId' => $token,
+                'isPendingConfirmation' => !$isAutoAccept,
+                'expiresAt' => time() + 75,
+                'customerId' => $customerId,
+                'restaurantId' => (string) $restaurant->id,
+                'branchId' => $branchId ? (string) $branchId : null,
+                'restaurantName' => $restaurant->name ?? 'Restaurant Foodi',
+                'shopBranchName' => $branchModel?->branch_name ?? $branchModel?->name ?? null,
+                'restaurantLogo' => $restaurant->logo_path ?? '/images/restaurants/McDonalds.png',
+                'neighborhood' => $neighborhood ?: 'Agadir',
+                'street' => $street,
+                'buildingNameNumber' => $building,
+                'floorNumber' => $floor,
+                'doorNumber' => $door,
+                'date' => now()->format('d/m/Y à H:i'),
+                'deliveredAt' => null,
+                'rawStatus' => $isAutoAccept ? 'accepted' : 'pending',
+                'delivery_status' => $isAutoAccept ? 'searching_courier' : 'unassigned',
+                'status' => $isAutoAccept ? 'searching_driver' : 'pending_confirmation',
+                'statusLabel' => $isAutoAccept
+                    ? 'Restaurant confirmé ! Recherche du livreur le plus proche...'
+                    : 'En attente de confirmation du restaurant...',
+                'cookingTime' => $cookingTime,
+                'travelTime' => $travelTime,
+                'totalTime' => $cookingTime + $travelTime,
+                'customerName' => $data['customerName'] ?? ($customerUser?->name ?? 'Client Foodi'),
+                'customerPhone' => $data['customerPhone'] ?? ($customerUser?->phone_number ?? ''),
+                'courierId' => null,
+                'driver_id' => null,
+                'courierName' => null,
+                'courierPhone' => null,
+                'courierVehicle' => null,
+                'courierPhoto' => '/images/ui/driver-reference.jpg',
+                'courierLat' => (float) ($effectiveShop->latitude ?? 30.4180) - 0.005,
+                'courierLng' => (float) ($effectiveShop->longitude ?? -9.5580) + 0.004,
+                'shopLat' => (float) ($effectiveShop->latitude ?? 30.4278),
+                'shopLng' => (float) ($effectiveShop->longitude ?? -9.5981),
+                'shopNeighborhood' => $effectiveShop->neighborhood ?? 'Agadir',
+                'lat' => $lat,
+                'lng' => $lng,
+                'instructions' => $instructions,
+                'pickupVerificationCode' => $pickupPin,
+                'driverArrivedAt' => null,
+                'paymentMethod' => $data['paymentMethod'] ?? 'card',
+                'paymentLabel' => ($data['paymentMethod'] ?? 'card') === 'cash'
+                    ? 'Espèces à la livraison'
+                    : 'Paiement sécurisé Foodi',
+                'subtotal' => $itemsSubtotal,
+                'deliveryFee' => $deliveryFee,
+                'smallOrderFee' => $smallOrderFee,
+                'tipAmount' => $tipAmount,
+                'total' => $totalAmount,
+                'address' => trim("{$neighborhood}, {$street} " . ($floor ? "Étage {$floor}" : '')),
+                'items' => $normalizedItems,
+                'createdAt' => (int) round(microtime(true) * 1000),
+            ];
+
+            if ($isAutoAccept) {
+                $order = $this->persistConfirmedOrderToDatabase($orderRecord);
+                $order->load(['restaurant', 'branch', 'customer', 'items.options', 'items.menuItem', 'delivery.driver.driverProfile']);
+                $formatted = $this->formatOrderRecord($order);
+
+                return response()->json([
+                    'success' => true,
+                    'status' => 'success',
+                    'message' => 'Commande confirmée et enregistrée.',
+                    'order' => $formatted,
+                    'data' => $formatted,
+                ], 201);
+            }
+
+            $this->writePendingOrder($orderRecord);
 
             return response()->json([
                 'success' => true,
                 'status' => 'success',
-                'message' => 'Commande confirmée et enregistrée.',
-                'order' => $formatted,
-                'data' => $formatted,
+                'message' => 'En attente de confirmation du restaurant',
+                'order' => $orderRecord,
+                'data' => $orderRecord,
             ], 201);
+        });
+    }
+
+    public function createPendingRequest(Request $request): JsonResponse
+    {
+        $payload = $request->json()->all();
+        if (empty($payload)) {
+            $payload = $request->all();
+        }
+        if (empty($payload)) {
+            $payload = json_decode($request->getContent(), true) ?: [];
         }
 
-        $this->writePendingOrder($orderRecord);
+        $payload['status'] = 'pending_confirmation';
+        $payload['forcePending'] = true;
+
+        $subRequest = Request::create(
+            $request->getUri(),
+            'POST',
+            $payload,
+            $request->cookies->all(),
+            [],
+            $request->server->all(),
+            json_encode($payload)
+        );
+        $subRequest->headers->replace($request->headers->all());
+        $subRequest->setUserResolver($request->getUserResolver());
+
+        $response = $this->store($subRequest);
+        if ($response->getStatusCode() >= 400) {
+            return $response;
+        }
+
+        $body = json_decode((string) $response->getContent(), true) ?: [];
+        $orderRecord = $body['order'] ?? $body['data'] ?? null;
+
+        if (is_array($orderRecord) && !empty($orderRecord['token'])) {
+            $requestId = $orderRecord['token'];
+
+            // If it was already accepted in DB, return accepted immediately
+            if (!empty($orderRecord['dbId'])) {
+                return response()->json([
+                    'success' => true,
+                    'status' => 'accepted',
+                    'requestId' => $requestId,
+                    'request_id' => $requestId,
+                    'token' => $requestId,
+                    'order' => $orderRecord,
+                    'data' => $orderRecord,
+                ], 200);
+            }
+
+            return response()->json([
+                'success' => true,
+                'status' => 'pending',
+                'requestId' => $requestId,
+                'request_id' => $requestId,
+                'token' => $requestId,
+                'order' => $orderRecord,
+                'data' => $orderRecord,
+            ], $response->getStatusCode());
+        }
+
+        return $response;
+    }
+
+    public function pendingRequest(Request $request): JsonResponse
+    {
+        return $this->createPendingRequest($request);
+    }
+
+    public function checkPendingRequest(string $requestId): JsonResponse
+    {
+        try {
+            $pending = $this->readPendingOrder($requestId);
+            if ($pending) {
+                $raw = $pending['rawStatus'] ?? $pending['status'] ?? 'pending';
+                if (in_array($raw, ['rejected', 'cancelled', 'canceled'], true)) {
+                    return response()->json([
+                        'success' => true,
+                        'status' => 'rejected',
+                        'requestId' => $requestId,
+                        'reason' => $pending['cancellationReason'] ?? 'Le restaurant a refusé la commande.',
+                        'order' => $pending,
+                    ]);
+                }
+
+                return response()->json([
+                    'success' => true,
+                    'status' => 'pending',
+                    'requestId' => $requestId,
+                    'order' => $pending,
+                    'data' => $pending,
+                ]);
+            }
+
+            $order = Order::where('token', $requestId)
+                ->orWhere('order_number', $requestId)
+                ->first();
+
+            if ($order) {
+                $statusVal = $order->status instanceof \BackedEnum
+                    ? $order->status->value
+                    : (string) $order->status;
+
+                try {
+                    $order->load([
+                        'restaurant',
+                        'branch',
+                        'customer',
+                        'items.options',
+                        'items.menuItem',
+                        'delivery.driver.driverProfile',
+                    ]);
+                    $formatted = $this->formatOrderRecord($order);
+                } catch (\Throwable $e) {
+                    Log::warning('checkPendingRequest formatOrderRecord fallback: ' . $e->getMessage());
+                    $formatted = [
+                        'id' => $order->order_number,
+                        'dbId' => $order->id,
+                        'token' => $order->token,
+                        'status' => 'searching_driver',
+                        'rawStatus' => $statusVal,
+                        'total' => (float) ($order->total_amount ?? 0),
+                    ];
+                }
+
+                if (in_array($statusVal, ['cancelled', 'rejected'], true)) {
+                    return response()->json([
+                        'success' => true,
+                        'status' => 'rejected',
+                        'requestId' => $requestId,
+                        'reason' => $order->cancellation_reason ?? 'Commande refusée.',
+                        'order' => $formatted,
+                    ]);
+                }
+
+                return response()->json([
+                    'success' => true,
+                    'status' => 'accepted',
+                    'requestId' => $requestId,
+                    'order' => $formatted,
+                    'data' => $formatted,
+                ]);
+            }
+
+            return response()->json([
+                'success' => false,
+                'status' => 'expired',
+                'message' => 'Identifiant de demande invalide ou expiré.',
+            ], 404);
+        } catch (\Throwable $e) {
+            Log::error('checkPendingRequest fatal: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
+            return response()->json([
+                'success' => false,
+                'status' => 'error',
+                'message' => $e->getMessage(),
+            ], 500);
+        }
+    }
+
+    public function respondPendingRequest(Request $request, string $requestId): JsonResponse
+    {
+        $action = strtolower((string) ($request->input('action') ?? $request->input('decision') ?? $request->input('status') ?? ''));
+        $isReject = in_array($action, ['reject', 'rejected', 'decline', 'refuse', 'cancel', 'cancelled'], true);
+
+        $forward = new Request([
+            'token' => $requestId,
+            'id' => $requestId,
+            'status' => $isReject ? 'rejected' : 'accepted',
+            'notes' => (string) ($request->input('reason') ?? $request->input('notes') ?? ''),
+        ]);
+
+        return $this->updateStatus($forward);
+    }
+
+    public function cancelPendingRequest(string $requestId): JsonResponse
+    {
+        $this->deletePendingOrder($requestId);
 
         return response()->json([
             'success' => true,
-            'status' => 'success',
-            'message' => 'En attente de confirmation du restaurant',
-            'order' => $orderRecord,
-            'data' => $orderRecord,
-        ], 201);
+            'status' => 'cancelled',
+            'requestId' => $requestId,
+            'message' => 'Demande annulée par le client.',
+        ]);
     }
 
     public function discard(Request $request): JsonResponse
@@ -479,8 +777,11 @@ class OrderController extends Controller
     private function persistConfirmedOrderToDatabase(array $pending, ?int $driverUserId = null): Order
     {
         return DB::transaction(function () use ($pending, $driverUserId) {
-            $existing = Order::where('token', $pending['token'])->first();
+            $existing = Order::where('token', $pending['token'])
+                ->orWhere('order_number', $pending['id'])
+                ->first();
             if ($existing) {
+                $this->deletePendingOrder($pending['token']);
                 return $existing;
             }
 

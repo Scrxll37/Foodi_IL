@@ -58,6 +58,7 @@ export const OrderConfirmationPage: React.FC = () => {
   const [restaurants, setRestaurants] = useState<Restaurant[]>([]);
   const [tarifs, setTarifs] = useState<PlatformTarifs | null>(null);
 
+  const submittingLockRef = useRef<boolean>(false);
   const pendingRequestIdRef = useRef<string | null>(null);
   const isFinalizedRef = useRef<boolean>(false);
   const animStartTimeRef = useRef<number>(0);
@@ -309,7 +310,7 @@ export const OrderConfirmationPage: React.FC = () => {
   }, [user, address]);
 
   const handleOpenConfirmPrompt = () => {
-    if (cart.length === 0 || isPlacingOrder) return;
+    if (cart.length === 0 || isPlacingOrder || submittingLockRef.current) return;
     if (!address || (!address.neighborhood && !address.street)) {
       setOrderError("Veuillez choisir une adresse de livraison.");
       return;
@@ -323,12 +324,13 @@ export const OrderConfirmationPage: React.FC = () => {
     setShowConfirmModal(true);
   };
 
-  // Build full order payload (only inserted into DB when auto-accepted OR manually accepted)
-  const buildOrderPayload = () => {
+  // Build full order payload
+  const buildOrderPayload = (clientOrderToken: string) => {
     const resolvedCustomerId =
       user?.id ?? (user as any)?.userId ?? (user as any)?._id ?? null;
 
     return {
+      token: clientOrderToken,
       customerId: resolvedCustomerId,
       userId: resolvedCustomerId,
       customerName: recipientName || user?.name || "Client",
@@ -337,7 +339,7 @@ export const OrderConfirmationPage: React.FC = () => {
       restaurantId: currentRestaurant!.id,
       restaurantName: currentRestaurant!.name,
       branchId: closestBranch?.id ?? null,
-      status: "accepted", // Inserted directly as accepted so it persists in DB & Orders History!
+      status: "accepted",
       paymentMethod,
       subtotal: cartTotal,
       deliveryFee,
@@ -367,19 +369,31 @@ export const OrderConfirmationPage: React.FC = () => {
   };
 
   const handlePlaceOrder = async () => {
+    // Synchronous guard prevents duplicate requests even if clicked multiple times in <10ms
+    if (submittingLockRef.current || isPlacingOrder) return;
+    submittingLockRef.current = true;
     setShowConfirmModal(false);
-    if (cart.length === 0 || isPlacingOrder) return;
+
+    if (cart.length === 0) {
+      submittingLockRef.current = false;
+      return;
+    }
     if (!address || (!address.neighborhood && !address.street)) {
+      submittingLockRef.current = false;
       setOrderError("Veuillez choisir une adresse de livraison.");
       return;
     }
     if (!currentRestaurant) {
+      submittingLockRef.current = false;
       setOrderError("Restaurant introuvable.");
       return;
     }
 
     const animStartedAt = Date.now();
     animStartTimeRef.current = animStartedAt;
+
+    // Single unique idempotency token for this submission
+    const clientOrderToken = `trk_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
 
     setOrderError(null);
     setRejectedReason(null);
@@ -397,7 +411,7 @@ export const OrderConfirmationPage: React.FC = () => {
         (currentRestaurant as any).auto_accept_orders
     );
 
-    const payload = buildOrderPayload();
+    const payload = buildOrderPayload(clientOrderToken);
 
     try {
       // Stage 1 brief visual beat (1.1s)
@@ -414,7 +428,7 @@ export const OrderConfirmationPage: React.FC = () => {
 
         const rawCreated: any = await createOrder(payload);
         const createdOrder: any = rawCreated?.order ?? rawCreated?.data ?? rawCreated;
-        orderToken = createdOrder?.token;
+        orderToken = createdOrder?.token || clientOrderToken;
 
         if (!orderToken) {
           throw new Error("Erreur de connexion avec le serveur.");
@@ -424,7 +438,7 @@ export const OrderConfirmationPage: React.FC = () => {
         await new Promise((r) => setTimeout(r, 1500));
       } else {
         // ============================================================
-        // CASE B: AUTO-ACCEPT IS OFF -> SEND ALERT WITHOUT DB INSERT
+        // CASE B: AUTO-ACCEPT IS OFF -> SEND PENDING REQUEST ALERT
         // ============================================================
         setStatusLabel(`En attente de confirmation de ${currentRestaurant.name}...`);
 
@@ -439,7 +453,7 @@ export const OrderConfirmationPage: React.FC = () => {
         }
 
         const reqData = await reqRes.json();
-        const requestId: string = reqData?.requestId || reqData?.id;
+        const requestId: string = reqData?.requestId || reqData?.token || reqData?.id;
         if (!requestId) {
           throw new Error("Identifiant de demande invalide.");
         }
@@ -447,13 +461,14 @@ export const OrderConfirmationPage: React.FC = () => {
 
         const deadline = Date.now() + CONFIRMATION_TIMEOUT_SECONDS * 1000;
         let decision: "pending" | "accepted" | "rejected" = "pending";
+        let acceptedOrder: any = null;
 
         while (decision === "pending") {
           if (Date.now() >= deadline) {
-            // Notify dashboard to close the alert; nothing was ever inserted in DB
             fetch(`${API_BASE}/orders/pending-request/${requestId}/cancel`, {
               method: "POST"
             }).catch(() => {});
+            submittingLockRef.current = false;
             setIsPlacingOrder(false);
             setRejectedReason(
               `${currentRestaurant.name} n'a pas répondu à temps. Votre commande n'a pas été enregistrée.`
@@ -469,15 +484,17 @@ export const OrderConfirmationPage: React.FC = () => {
             const st = String(pollData?.status || "pending").toLowerCase();
             if (st === "accepted") {
               decision = "accepted";
+              acceptedOrder = pollData?.order ?? pollData?.data ?? null;
             } else if (st === "rejected" || st === "cancelled") {
               decision = "rejected";
             }
           }
         }
 
-        // Restaurant clicked REJECT -> show rejected screen, ZERO DB rows created!
+        // Restaurant clicked REJECT -> show rejected screen, ZERO DB rows created
         if (decision === "rejected") {
           pendingRequestIdRef.current = null;
+          submittingLockRef.current = false;
           setIsPlacingOrder(false);
           setRejectedReason(
             `${currentRestaurant.name} a refusé votre commande. Aucun montant n'a été débité.`
@@ -485,15 +502,8 @@ export const OrderConfirmationPage: React.FC = () => {
           return;
         }
 
-        // Restaurant clicked ACCEPT -> NOW insert directly into DB!
-        setStatusLabel("Enregistrement de votre commande...");
-        const rawCreated: any = await createOrder(payload);
-        const createdOrder: any = rawCreated?.order ?? rawCreated?.data ?? rawCreated;
-        orderToken = createdOrder?.token;
-
-        if (!orderToken) {
-          throw new Error("Erreur lors de l'enregistrement de la commande.");
-        }
+        // Restaurant clicked ACCEPT -> backend already persisted it to DB! Do NOT call createOrder() again.
+        orderToken = acceptedOrder?.token || requestId;
       }
 
       // ============================================================
@@ -509,11 +519,13 @@ export const OrderConfirmationPage: React.FC = () => {
 
       setTimeout(() => {
         clearCart();
+        submittingLockRef.current = false;
         setIsPlacingOrder(false);
         navigate(`/track/${orderToken}`, { replace: true });
       }, remainingWait);
     } catch (err: any) {
       pendingRequestIdRef.current = null;
+      submittingLockRef.current = false;
       setIsPlacingOrder(false);
       setOrderError(err?.message || "Impossible de valider la commande.");
     }
@@ -876,8 +888,6 @@ export const OrderConfirmationPage: React.FC = () => {
               <h1 className="text-xl sm:text-2xl font-black tracking-tight text-white">
                 Livraison entre {arrivalTime} et {maxTime}
               </h1>
-
-              
             </div>
 
             <div className="w-full lg:w-[400px] bg-white/10 backdrop-blur-md border border-white/15 rounded-2xl p-4">
@@ -900,7 +910,7 @@ export const OrderConfirmationPage: React.FC = () => {
                     Arrivée estimée
                   </span>
                   <span className="text-sm font-black text-white tabular-nums">
-                    {arrivalTime} 
+                    {arrivalTime}
                   </span>
                 </div>
               </div>
@@ -1203,7 +1213,18 @@ export const OrderConfirmationPage: React.FC = () => {
         </div>
       </main>
 
-       
+      {/* MOBILE STICKY BOTTOM CHECKOUT BAR */}
+      <div className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-md border-t border-[#0B1020]/8 px-4 py-3.5 shadow-[0_-8px_24px_rgba(11,16,32,0.06)]">
+        <button
+          type="button"
+          disabled={isPlacingOrder || !formattedStreet}
+          onClick={handleOpenConfirmPrompt}
+          className="foodi-btn-primary w-full py-3.5 rounded-full text-sm font-black shadow-lg shadow-[#FF5A00]/25 flex items-center justify-center gap-2 cursor-pointer active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed"
+        >
+          <span>Confirmer la commande • {grandTotal} DH</span>
+          <ArrowRight className="w-4 h-4" />
+        </button>
+      </div>
 
       {/* PRE-ORDER CONFIRMATION MODAL */}
       {showConfirmModal && (
@@ -1253,8 +1274,9 @@ export const OrderConfirmationPage: React.FC = () => {
               </button>
               <button
                 type="button"
+                disabled={isPlacingOrder}
                 onClick={handlePlaceOrder}
-                className="foodi-btn-primary py-3.5 rounded-full text-xs font-black shadow-md shadow-[#FF5A00]/25 transition-transform active:scale-95 cursor-pointer"
+                className="foodi-btn-primary py-3.5 rounded-full text-xs font-black shadow-md shadow-[#FF5A00]/25 transition-transform active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
               >
                 Oui, confirmer
               </button>

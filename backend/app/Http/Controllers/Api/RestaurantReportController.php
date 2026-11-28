@@ -36,6 +36,48 @@ class RestaurantReportController extends Controller
         return $pdf->download($filename);
     }
 
+    public function exportApplicationPdf(Request $request)
+    {
+        $validated = $request->validate([
+            'reference' => 'required|string|max:100',
+            'restaurantName' => 'required|string|max:255',
+            'cuisine' => 'required|string|max:150',
+            'neighborhood' => 'required|string|max:150',
+            'address' => 'required|string|max:255',
+            'phone' => 'required|string|max:50',
+            'email' => 'required|email|max:255',
+            'openingHours' => 'nullable|string|max:100',
+            'avgPrepMinutes' => 'nullable|integer',
+            'managerName' => 'required|string|max:255',
+            'managerCin' => 'required|string|max:50',
+            'managerPhone' => 'required|string|max:50',
+            'rcNumber' => 'required|string|max:100',
+            'iceNumber' => 'required|string|max:20',
+            'ibanRib' => 'nullable|string|max:50',
+        ]);
+
+        $logoBase64 = null;
+        if (extension_loaded('gd') && file_exists(public_path('images/logo.png'))) {
+            $logoBase64 = 'data:image/png;base64,' . base64_encode(file_get_contents(public_path('images/logo.png')));
+        }
+
+        $data = array_merge([
+            'openingHours' => '11:00 - 23:30',
+            'avgPrepMinutes' => 20,
+            'ibanRib' => '',
+        ], $validated, [
+            'submittedAt' => now()->format('d/m/Y à H:i'),
+            'logoBase64' => $logoBase64,
+        ]);
+
+        $pdf = Pdf::loadView('pdf.restaurant-application', $data)
+            ->setPaper('a4', 'portrait');
+
+        $filename = 'recepisse-foodi-' . \Illuminate\Support\Str::slug($validated['restaurantName']) . '.pdf';
+
+        return $pdf->download($filename);
+    }
+
 
     public function exportReceiptPdf(Request $request)
     {
@@ -71,5 +113,5 @@ class RestaurantReportController extends Controller
 
         return $pdf->download($filename);
     }
-    
+
 }

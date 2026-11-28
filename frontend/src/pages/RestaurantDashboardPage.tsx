@@ -20,6 +20,7 @@ import {
   ImagePlus,
   KeyRound,
   LayoutDashboard,
+  Loader2,
   Lock,
   LogOut,
   Mail,
@@ -36,6 +37,7 @@ import {
   Store,
   Trash2,
   TrendingUp,
+  Truck,
   UtensilsCrossed,
   Wallet,
   X
@@ -93,6 +95,10 @@ export const RestaurantDashboardPage: React.FC = () => {
   const [orderSearch, setOrderSearch] = useState("");
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
   const [receiptOrder, setReceiptOrder] = useState<any | null>(null);
+
+  const [searchingDrivers, setSearchingDrivers] = useState<
+    Record<string, { attempts: number; pinged: number; message: string }>
+  >({});
 
   const [selectedBranchScope, setSelectedBranchScope] = useState<string>("all");
   const [financePeriod, setFinancePeriod] = useState<FinancePeriod>("all");
@@ -654,6 +660,80 @@ export const RestaurantDashboardPage: React.FC = () => {
       todayRevenue: revenue
     };
   }, [scopedOrders]);
+
+  // Continuous driver search loop: keeps pinging available couriers every 8s until a driver is assigned
+  useEffect(() => {
+    const unassignedActive = [...kitchenOrders, ...readyOrders].filter(
+      (o: any) => !o.courierName && !o.courier_name && !o.courier_id && !o.courierId
+    );
+
+    if (unassignedActive.length === 0) {
+      setSearchingDrivers({});
+      return;
+    }
+
+    let isMounted = true;
+
+    const pingCouriers = async () => {
+      const token = localStorage.getItem("token") || localStorage.getItem("auth_token") || "";
+      const apiBase = (import.meta as any).env?.VITE_API_URL || "/api";
+
+      for (const ord of unassignedActive) {
+        const orderId = ord.id;
+        try {
+          const res = await fetch(`${apiBase}/orders/${orderId}/search-driver`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Accept: "application/json",
+              ...(token ? { Authorization: `Bearer ${token}` } : {})
+            }
+          });
+
+          if (!res.ok) continue;
+          const data = await res.json();
+          if (!isMounted) return;
+
+          if (data.assigned) {
+            setSearchingDrivers((prev) => {
+              const copy = { ...prev };
+              delete copy[String(orderId)];
+              return copy;
+            });
+            loadDashboardData(true);
+          } else {
+            setSearchingDrivers((prev) => ({
+              ...prev,
+              [String(orderId)]: {
+                attempts: data.attempts || (prev[String(orderId)]?.attempts || 0) + 1,
+                pinged: data.online_couriers_pinged || 0,
+                message:
+                  data.message || "Recherche d'un livreur disponible en cours..."
+              }
+            }));
+          }
+        } catch {
+          if (!isMounted) return;
+          setSearchingDrivers((prev) => ({
+            ...prev,
+            [String(orderId)]: {
+              attempts: (prev[String(orderId)]?.attempts || 0) + 1,
+              pinged: prev[String(orderId)]?.pinged || 0,
+              message: "Recherche d'un livreur disponible en cours..."
+            }
+          }));
+        }
+      }
+    };
+
+    pingCouriers();
+    const timer = setInterval(pingCouriers, 8000);
+
+    return () => {
+      isMounted = false;
+      clearInterval(timer);
+    };
+  }, [kitchenOrders, readyOrders, loadDashboardData]);
 
   const liveQueueOrders = useMemo(() => {
     let base: any[] = [];
@@ -1454,6 +1534,16 @@ export const RestaurantDashboardPage: React.FC = () => {
     </div>
   );
 
+  const selectedOrderHasDriver = Boolean(
+    selectedLiveOrder?.courierName ||
+      selectedLiveOrder?.courier_name ||
+      selectedLiveOrder?.courier_id ||
+      selectedLiveOrder?.courierId
+  );
+  const selectedOrderSearchState = selectedLiveOrder
+    ? searchingDrivers[String(selectedLiveOrder.id)]
+    : undefined;
+
   return (
     <div className="min-h-screen bg-[#FAF8F5] flex font-sans text-[#0B1020]">
       <style>{`
@@ -1699,6 +1789,13 @@ export const RestaurantDashboardPage: React.FC = () => {
                             (acc: number, it: any) => acc + Number(it.quantity || 1),
                             0
                           );
+                          const hasCourier = Boolean(
+                            order.courierName ||
+                              order.courier_name ||
+                              order.courier_id ||
+                              order.courierId
+                          );
+                          const alertWave = searchingDrivers[String(order.id)]?.attempts;
 
                           return (
                             <div
@@ -1731,6 +1828,16 @@ export const RestaurantDashboardPage: React.FC = () => {
                                       PIN {order.pickupVerificationCode || "----"}
                                     </span>
                                   )}
+                                  {(order._stage === "kitchen" || order._stage === "ready") &&
+                                    !hasCourier && (
+                                      <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-[#FFF3EA] text-[#FF5A00] inline-flex items-center gap-1 animate-pulse">
+                                        <Truck className="w-3 h-3" />
+                                        <span>
+                                          Recherche livreur
+                                          {alertWave ? ` #${alertWave}` : "..."}
+                                        </span>
+                                      </span>
+                                    )}
                                 </div>
 
                                 <p className="text-xs font-extrabold text-[#0B1020] truncate">
@@ -1791,7 +1898,7 @@ export const RestaurantDashboardPage: React.FC = () => {
                                 Commande #{selectedLiveOrder.id}
                               </span>
                               <span className="text-xs font-bold text-[#7A8194]">
-                                • {selectedLiveOrder.date}
+                                - {selectedLiveOrder.date}
                               </span>
                             </div>
                             <p className="text-xs text-[#7A8194] mt-0.5">
@@ -1812,6 +1919,23 @@ export const RestaurantDashboardPage: React.FC = () => {
                             <span>Ticket / Reçu</span>
                           </button>
                         </div>
+
+                        {(selectedLiveOrder._stage === "kitchen" ||
+                          selectedLiveOrder._stage === "ready") &&
+                          !selectedOrderHasDriver && (
+                            <div className="p-3.5 rounded-2xl bg-[#FFF3EA] border border-[#FF5A00]/30 flex items-center justify-between gap-3 animate-pulse">
+                              <div className="flex items-center gap-2.5 text-xs font-black text-[#FF5A00]">
+                                <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                                <span>
+                                  {selectedOrderSearchState?.message ||
+                                    "Recherche d'un livreur disponible en cours..."}
+                                </span>
+                              </div>
+                              <span className="px-2.5 py-1 rounded-full bg-white text-[#0B1020] border border-[#0B1020]/10 text-[10px] font-black shrink-0">
+                                Alerte #{selectedOrderSearchState?.attempts || 1}
+                              </span>
+                            </div>
+                          )}
 
                         {selectedLiveOrder._stage === "ready" && (
                           <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 flex flex-col sm:flex-row items-center justify-between gap-3">
