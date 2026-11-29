@@ -4,9 +4,6 @@ import {
   Bike,
   MapPin,
   CheckCircle2,
-  X,
-  Copy,
-  Check,
   ArrowRight,
   ShoppingBag,
   UtensilsCrossed,
@@ -19,6 +16,7 @@ import {
 import { HomeHeader } from "../components/HomeHeader";
 import { MobileBottomNav } from "../components/MobileBottomNav";
 import { Loader } from "../components/Loader";
+import { OrderReceiptModal } from "../components/OrderReceiptModal";
 import { OrderRecord, Restaurant } from "../types";
 import {
   fetchOrders as loadOrdersFromApi,
@@ -53,7 +51,6 @@ export const OrdersPage: React.FC = () => {
   const [initialLoading, setInitialLoading] = useState(true);
   const [filter, setFilter] = useState<"all" | "ongoing" | "delivered">("all");
   const [selectedOrder, setSelectedOrder] = useState<OrderRecord | null>(null);
-  const [copiedId, setCopiedId] = useState(false);
 
   const refreshOrders = useCallback(
     async (isInitial = false) => {
@@ -97,7 +94,6 @@ export const OrdersPage: React.FC = () => {
     [restaurants]
   );
 
-  // Fetch full menu items for each restaurant appearing in the user's orders
   useEffect(() => {
     if (!orders.length || !restaurants.length) return;
 
@@ -131,7 +127,6 @@ export const OrdersPage: React.FC = () => {
           [rId]: extractedItems
         }));
       } catch {
-        // Ignore individual restaurant fetch errors
       }
     });
   }, [orders, restaurants, detailedMenusByRestId, findRestaurantForOrder]);
@@ -251,7 +246,6 @@ export const OrdersPage: React.FC = () => {
     return orders;
   }, [filter, orders, ongoingOrders, deliveredOrders]);
 
-  // Resolve real distinct product image for each ordered product
   const resolveProductImage = useCallback(
     (ord: any, item: any): string | null => {
       const candidates = [
@@ -327,12 +321,6 @@ export const OrdersPage: React.FC = () => {
     return ord.restaurantLogo || found?.logo || null;
   };
 
-  const handleCopyId = (idText: string) => {
-    navigator.clipboard.writeText(idText);
-    setCopiedId(true);
-    setTimeout(() => setCopiedId(false), 2000);
-  };
-
   if (initialLoading) {
     return <Loader fullScreen message="Chargement de vos commandes..." />;
   }
@@ -342,7 +330,6 @@ export const OrdersPage: React.FC = () => {
       <HomeHeader title="Commandes" showBackButton />
 
       <main className="max-w-[1260px] mx-auto px-4 sm:px-6 pt-5 sm:pt-7 space-y-6">
-        {/* Top Title + Filter Tabs */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <div className="flex items-center gap-2.5">
@@ -398,7 +385,6 @@ export const OrdersPage: React.FC = () => {
           </div>
         </div>
 
-        {/* Empty State */}
         {displayedOrders.length === 0 ? (
           <div className="bg-white rounded-3xl p-8 sm:p-14 border border-[#0B1020]/5 shadow-[0_2px_14px_rgba(11,16,32,0.04)] text-center space-y-4">
             <div className="w-16 h-16 rounded-full bg-[#FFF3EA] text-[#FF5A00] flex items-center justify-center mx-auto ring-8 ring-[#FFF3EA]/50">
@@ -438,7 +424,6 @@ export const OrdersPage: React.FC = () => {
             </div>
           </div>
         ) : (
-          /* 2 CARDS PER LINE ON DESKTOP (lg:grid-cols-2) */
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
             {displayedOrders.map((ord: any) => {
               const delivered = isOrderDelivered(ord);
@@ -457,7 +442,6 @@ export const OrdersPage: React.FC = () => {
                   className="bg-white rounded-3xl border border-[#0B1020]/6 shadow-[0_4px_20px_rgba(11,16,32,0.04)] overflow-hidden flex flex-col justify-between transition-all hover:shadow-[0_8px_28px_rgba(11,16,32,0.07)]"
                 >
                   <div>
-                    {/* Top Restaurant Cover Banner */}
                     <div className="h-32 sm:h-36 w-full relative overflow-hidden bg-[#111318]">
                       {coverImg && (
                         <img
@@ -468,7 +452,6 @@ export const OrdersPage: React.FC = () => {
                       )}
                       <div className="absolute inset-0 bg-gradient-to-t from-[#111318]/95 via-[#111318]/45 to-black/20" />
 
-                      {/* Status Pill Badge */}
                       <div className="absolute top-3 left-3.5 z-10">
                         <span
                           className={`inline-flex items-center gap-1.5 text-[11px] font-black px-3 py-1 rounded-full backdrop-blur-md border shadow-sm ${statusCfg.bg}`}
@@ -482,7 +465,6 @@ export const OrdersPage: React.FC = () => {
                         </span>
                       </div>
 
-                      {/* Order Reference & Date */}
                       <div className="absolute top-3 right-3.5 z-10 text-right">
                         <span className="font-mono text-[10px] font-black text-white bg-black/45 backdrop-blur-md px-2.5 py-1 rounded-full border border-white/15 inline-block tabular-nums">
                           {orderRef}
@@ -496,7 +478,6 @@ export const OrdersPage: React.FC = () => {
                         )}
                       </div>
 
-                      {/* Bottom Restaurant Logo & Title */}
                       <div className="absolute bottom-3 left-3.5 right-3.5 z-10 flex items-end justify-between gap-2">
                         <div className="flex items-center gap-2.5 min-w-0">
                           <div className="w-11 h-11 rounded-2xl overflow-hidden border-2 border-white shadow-lg bg-white shrink-0 flex items-center justify-center p-1">
@@ -536,7 +517,6 @@ export const OrdersPage: React.FC = () => {
                       </div>
                     </div>
 
-                    {/* Order Products Section */}
                     <div className="p-4 sm:p-5 space-y-3">
                       <div className="flex items-center justify-between">
                         <span className="text-[10px] font-black uppercase tracking-wider text-[#7A8194]">
@@ -544,7 +524,6 @@ export const OrdersPage: React.FC = () => {
                         </span>
                       </div>
 
-                      {/* 2-Column Product Tiles on Desktop, 1-Column on Mobile */}
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                         {items.map((item: any, idx: number) => {
                           const productImg = resolveProductImage(ord, item);
@@ -588,7 +567,6 @@ export const OrdersPage: React.FC = () => {
                     </div>
                   </div>
 
-                  {/* Card Footer: Total + Action Buttons */}
                   <div className="px-4 sm:px-5 pb-4 sm:pb-5 pt-3 border-t border-[#0B1020]/6 space-y-3">
                     <div className="flex items-center justify-between gap-2 text-xs">
                       <div className="flex items-baseline gap-1.5">
@@ -643,256 +621,23 @@ export const OrdersPage: React.FC = () => {
         )}
       </main>
 
-      {/* Order Details Modal */}
-      {selectedOrder && (() => {
-        const modalStatus = getOrderStatusConfig(selectedOrder);
-        const modalIsOngoing =
-          !isOrderDelivered(selectedOrder) &&
-          !isOrderCancelled(selectedOrder) &&
-          Boolean(selectedOrder.token);
-
-        return (
-          <div
-            onClick={() => setSelectedOrder(null)}
-            className="fixed inset-0 z-50 bg-[#0B1020]/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-6"
-          >
-            <div
-              onClick={(e) => e.stopPropagation()}
-              className="max-w-lg w-full bg-white rounded-t-[32px] sm:rounded-[32px] overflow-hidden shadow-2xl border border-[#0B1020]/8 max-h-[90vh] flex flex-col"
-            >
-              {/* Modal Cover Header */}
-              <div className="h-36 sm:h-40 w-full relative overflow-hidden bg-[#111318] shrink-0">
-                {getShopCover(selectedOrder) && (
-                  <img
-                    src={getShopCover(selectedOrder)!}
-                    alt={selectedOrder.restaurantName}
-                    className="w-full h-full object-cover opacity-85"
-                  />
-                )}
-                <div className="absolute inset-0 bg-gradient-to-t from-[#111318]/95 via-[#111318]/45 to-black/20" />
-
-                <div className="absolute top-3.5 left-4 z-20">
-                  <span
-                    className={`inline-flex items-center gap-1.5 text-[11px] font-black px-3 py-1 rounded-full backdrop-blur-md border ${modalStatus.bg}`}
-                  >
-                    <span className="w-1.5 h-1.5 rounded-full bg-white" />
-                    <span>{modalStatus.label}</span>
-                  </span>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => setSelectedOrder(null)}
-                  aria-label="Fermer"
-                  className="absolute top-3.5 right-4 z-20 w-8 h-8 rounded-full bg-black/50 hover:bg-black text-white flex items-center justify-center transition-colors cursor-pointer border border-white/15"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-
-                <div className="absolute bottom-3.5 left-4 right-4 z-10 flex items-end gap-3">
-                  <div className="w-13 h-13 rounded-2xl overflow-hidden border-2 border-white shadow-lg bg-white shrink-0 flex items-center justify-center p-1">
-                    {getShopLogo(selectedOrder) ? (
-                      <img
-                        src={getShopLogo(selectedOrder)!}
-                        alt={selectedOrder.restaurantName}
-                        className="w-full h-full object-contain rounded-xl"
-                      />
-                    ) : (
-                      <Store className="w-6 h-6 text-[#FF5A00]" />
-                    )}
-                  </div>
-                  <div className="text-white min-w-0">
-                    <h3 className="text-lg font-black truncate">
-                      {selectedOrder.restaurantName}
-                    </h3>
-                    {selectedOrder.neighborhood && (
-                      <p className="text-[11px] text-white/75 truncate">
-                        {selectedOrder.neighborhood}
-                      </p>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              {/* Modal Body */}
-              <div className="p-5 sm:p-6 overflow-y-auto space-y-4 text-xs flex-1">
-                <div className="bg-[#F7F8FA] p-3.5 rounded-2xl border border-[#0B1020]/6 flex items-center justify-between gap-3">
-                  <div>
-                    <span className="text-[10px] text-[#7A8194] font-bold uppercase block">
-                      Référence
-                    </span>
-                    <div className="flex items-center gap-1.5 font-mono font-black text-[#0B1020] mt-0.5">
-                      <span>{(selectedOrder as any).order_number || selectedOrder.id}</span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          handleCopyId(
-                            String((selectedOrder as any).order_number || selectedOrder.id)
-                          )
-                        }
-                        className="p-1 rounded-lg bg-white hover:text-[#FF5A00] transition-colors cursor-pointer border border-[#0B1020]/8"
-                        title="Copier la référence"
-                      >
-                        {copiedId ? (
-                          <Check className="w-3 h-3 text-[#12A150]" />
-                        ) : (
-                          <Copy className="w-3 h-3 text-[#7A8194]" />
-                        )}
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="text-right">
-                    <span className="text-[10px] text-[#7A8194] font-bold uppercase block">
-                      {isOrderDelivered(selectedOrder) ? "Livrée le" : "Commandé le"}
-                    </span>
-                    <span className="font-bold text-[#0B1020] block mt-0.5">
-                      {selectedOrder.deliveredAt ||
-                        selectedOrder.date ||
-                        (selectedOrder as any).created_at}
-                    </span>
-                  </div>
-                </div>
-
-                {/* Items List */}
-                <div className="space-y-2">
-                  <span className="text-[11px] font-black uppercase tracking-wider text-[#7A8194] block">
-                    Articles commandés
-                  </span>
-                  <div className="space-y-2.5 divide-y divide-[#0B1020]/6">
-                    {(selectedOrder.items || []).map((item: any, idx: number) => {
-                      const productImg = resolveProductImage(selectedOrder, item);
-                      return (
-                        <div
-                          key={idx}
-                          className="pt-2.5 first:pt-0 flex items-center justify-between gap-3"
-                        >
-                          <div className="flex items-center gap-3 min-w-0">
-                            <div className="relative w-11 h-11 rounded-xl bg-[#F7F8FA] border border-[#0B1020]/6 overflow-hidden shrink-0 flex items-center justify-center">
-                              {productImg ? (
-                                <img
-                                  src={productImg}
-                                  alt={item.name}
-                                  className="w-full h-full object-cover"
-                                />
-                              ) : (
-                                <UtensilsCrossed className="w-4 h-4 text-[#FF5A00]" />
-                              )}
-                              <span className="absolute top-0.5 left-0.5 px-1 py-0.5 rounded bg-[#111318] text-white text-[9px] font-black leading-none">
-                                {item.quantity}x
-                              </span>
-                            </div>
-                            <div className="min-w-0">
-                              <p className="font-black text-[#0B1020] truncate">{item.name}</p>
-                              {item.options && (
-                                <p className="text-[10px] text-[#7A8194] truncate">
-                                  {item.options}
-                                </p>
-                              )}
-                            </div>
-                          </div>
-
-                          <span className="font-black text-[#0B1020] shrink-0 tabular-nums">
-                            {item.price * item.quantity} DH
-                          </span>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {/* Price Totals */}
-                <div className="space-y-2 pt-2 border-t border-[#0B1020]/8">
-                  <span className="text-[11px] font-black uppercase tracking-wider text-[#7A8194] block">
-                    Récapitulatif
-                  </span>
-                  <div className="bg-[#F7F8FA] p-3.5 rounded-2xl border border-[#0B1020]/6 space-y-2">
-                    <div className="flex justify-between text-[#7A8194]">
-                      <span>Sous-total plats</span>
-                      <span className="font-bold text-[#0B1020]">{selectedOrder.subtotal} DH</span>
-                    </div>
-                    <div className="flex justify-between text-[#7A8194]">
-                      <span>Frais de livraison</span>
-                      <span className="font-bold text-[#0B1020]">
-                        {Number(selectedOrder.deliveryFee) === 0
-                          ? "Gratuit"
-                          : `${selectedOrder.deliveryFee} DH`}
-                      </span>
-                    </div>
-                    <div className="pt-2 border-t border-[#0B1020]/6 flex justify-between items-baseline">
-                      <span className="font-black text-[#0B1020]">Total réglé</span>
-                      <span className="text-base font-black text-[#FF5A00]">
-                        {selectedOrder.total} DH
-                      </span>
-                    </div>
-                    <div className="pt-1 text-[11px] text-[#7A8194] flex items-center justify-between">
-                      <span>Paiement</span>
-                      <span className="font-bold text-[#0B1020]">
-                        {selectedOrder.paymentLabel ||
-                          (selectedOrder.paymentMethod === "cash" ? "Espèces" : "Carte")}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Delivery Address */}
-                {selectedOrder.neighborhood && (
-                  <div className="space-y-1.5">
-                    <span className="text-[11px] font-black uppercase tracking-wider text-[#7A8194] block">
-                      Adresse de livraison
-                    </span>
-                    <div className="bg-[#F7F8FA] p-3.5 rounded-2xl border border-[#0B1020]/6 flex items-start gap-2.5">
-                      <MapPin className="w-4 h-4 text-[#FF5A00] shrink-0 mt-0.5" />
-                      <div>
-                        <p className="font-black text-[#0B1020]">
-                          {selectedOrder.neighborhood}
-                          {selectedOrder.buildingNameNumber
-                            ? `, Bât. ${selectedOrder.buildingNameNumber}`
-                            : ""}
-                          {selectedOrder.floorNumber ? `, Étage ${selectedOrder.floorNumber}` : ""}
-                          {selectedOrder.doorNumber ? `, Porte ${selectedOrder.doorNumber}` : ""}
-                        </p>
-                        {selectedOrder.street && (
-                          <p className="text-[11px] text-[#7A8194] mt-0.5">{selectedOrder.street}</p>
-                        )}
-                        {selectedOrder.instructions && (
-                          <p className="text-[10px] text-[#3B4256] mt-1.5 bg-white px-2.5 py-1 rounded-lg border border-[#0B1020]/6 inline-block font-semibold">
-                            Consigne : {selectedOrder.instructions}
-                          </p>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* Modal Footer */}
-              <div className="p-4 border-t border-[#0B1020]/6 bg-white flex items-center gap-2.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setSelectedOrder(null)}
-                  className={`${
-                    modalIsOngoing ? "flex-1" : "w-full"
-                  } h-11 px-5 rounded-2xl bg-[#F7F8FA] hover:bg-[#EAECEF] text-[#0B1020] text-xs font-extrabold transition-colors cursor-pointer`}
-                >
-                  Fermer
-                </button>
-
-                {modalIsOngoing && (
-                  <Link
-                    to={`/track/${selectedOrder.token}`}
-                    onClick={() => setSelectedOrder(null)}
-                    className="flex-1 h-11 px-5 rounded-2xl bg-[#FF5A00] hover:bg-[#e55000] text-white text-xs font-black shadow-sm shadow-[#FF5A00]/20 inline-flex items-center justify-center gap-2 transition-colors"
-                  >
-                    <Bike className="w-4 h-4" />
-                    <span>Suivre en direct</span>
-                  </Link>
-                )}
-              </div>
-            </div>
-          </div>
-        );
-      })()}
+      <OrderReceiptModal
+        order={selectedOrder}
+        onClose={() => setSelectedOrder(null)}
+        viewerRole="customer"
+        restaurantFallback={
+          selectedOrder
+            ? {
+                name: selectedOrder.restaurantName,
+                logo: getShopLogo(selectedOrder) || undefined,
+                cover: getShopCover(selectedOrder) || undefined
+              }
+            : undefined
+        }
+        resolveItemImage={(item) =>
+          selectedOrder ? resolveProductImage(selectedOrder, item) : null
+        }
+      />
 
       <MobileBottomNav />
     </div>

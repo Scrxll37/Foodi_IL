@@ -57,10 +57,13 @@ class AuthController extends Controller
         }
 
         $statusVal = $user->status instanceof \BackedEnum ? $user->status->value : (string) $user->status;
-        if (in_array($statusVal, ['suspended', 'banned'], true)) {
+        if (in_array($statusVal, ['suspended', 'banned'], true) || !empty($user->banned_at)) {
+            $msg = !empty($user->ban_reason)
+                ? 'Votre compte est suspendu: ' . $user->ban_reason
+                : 'Votre compte est suspendu. Veuillez contacter le support Foodi Agadir.';
             return response()->json([
                 'success' => false,
-                'message' => 'Votre compte est suspendu. Veuillez contacter le support Foodi Agadir.',
+                'message' => $msg,
             ], 403);
         }
 

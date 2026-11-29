@@ -22,6 +22,8 @@ class DriverProfile extends Model
         'vehicle_engine',
         'vehicle_color',
         'vehicle_year',
+        'vehicle_photo_path',
+
         'license_plate',
         'cin_recto_path',
         'cin_verso_path',

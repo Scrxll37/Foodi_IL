@@ -774,6 +774,120 @@ class OrderController extends Controller
         ]);
     }
 
+
+    public function downloadReceiptPdf(Request $request, $orderId)
+    {
+        $user = $request->user();
+        if (!$user) {
+            $id = $request->query('user_id') ?? $request->header('X-User-Id');
+            if (!empty($id) && is_numeric($id)) {
+                $user = User::find((int) $id);
+            }
+            if (!$user && $request->cookie('foodi_session')) {
+                $decoded = json_decode(urldecode($request->cookie('foodi_session')), true);
+                if (!empty($decoded['id']) && is_numeric($decoded['id'])) {
+                    $user = User::find((int) $decoded['id']);
+                }
+            }
+        }
+
+        if (!$user) {
+            return response()->json(['success' => false, 'message' => 'Non autorisé'], 401);
+        }
+
+        $order = Order::with(['items.options', 'restaurant', 'branch', 'driver', 'delivery.driver', 'customer'])
+            ->where(function ($q) use ($orderId) {
+                if (is_numeric($orderId)) {
+                    $q->where('id', (int) $orderId);
+                }
+                $q->orWhere('order_number', (string) $orderId)
+                  ->orWhere('token', (string) $orderId);
+            })
+            ->firstOrFail();
+
+        $roleVal = $user->role instanceof \BackedEnum ? $user->role->value : (string) ($user->role ?? '');
+        if ((int) $order->customer_id !== (int) $user->id && $roleVal !== 'admin') {
+            return response()->json(['success' => false, 'message' => 'Accès refusé à ce reçu'], 403);
+        }
+
+        $statusVal = strtolower((string) ($order->status instanceof \BackedEnum ? $order->status->value : $order->status));
+        $delivStatus = strtolower((string) ($order->delivery_status ?? ''));
+        $isFinished = in_array($statusVal, ['completed', 'delivered'], true) || $delivStatus === 'delivered';
+
+        if (!$isFinished) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Le reçu officiel PDF est disponible uniquement une fois la commande livrée.',
+            ], 422);
+        }
+
+        $logoBase64 = null;
+        $logoFile = public_path('images/brand/logo.png');
+        if (!file_exists($logoFile)) {
+            $logoFile = public_path('images/logo.png');
+        }
+        if (file_exists($logoFile)) {
+            $logoBase64 = 'data:image/png;base64,' . base64_encode(file_get_contents($logoFile));
+        }
+
+        $mappedItems = $order->items->map(function ($item) {
+            $qty = (int) ($item->quantity ?? 1);
+            $unit = (float) ($item->unit_price ?? 0);
+            $optionsStr = $item->options ? $item->options->pluck('value_name')->filter()->join(', ') : '';
+            return [
+                'name' => $item->item_name ?? 'Article',
+                'quantity' => $qty,
+                'unitPrice' => $unit,
+                'lineTotal' => (float) ($item->subtotal ?? ($qty * $unit)),
+                'notes' => $optionsStr ?: null,
+            ];
+        })->toArray();
+
+        $subtotal = (float) ($order->items_subtotal ?? collect($mappedItems)->sum('lineTotal'));
+        $deliveryFee = (float) ($order->delivery_fee ?? 0);
+        $smallOrderFee = (float) ($order->small_order_fee ?? 0);
+        $tipAmount = (float) ($order->tip_amount ?? 0);
+        $totalAmount = (float) ($order->total_amount ?? ($subtotal + $deliveryFee + $smallOrderFee + $tipAmount));
+
+        $orderCode = $order->order_number ?: ('CMD-AGD-' . str_pad((string) $order->id, 4, '0', STR_PAD_LEFT));
+        $shop = $order->branch ?? $order->restaurant;
+        $driver = $order->delivery?->driver ?? $order->driver;
+
+        $addressParts = array_filter([
+            $order->delivery_neighborhood,
+            $order->delivery_street_address,
+            $order->delivery_building_or_apartment ? 'Imm. ' . $order->delivery_building_or_apartment : null,
+            $order->delivery_floor ? 'Étage ' . $order->delivery_floor : null,
+            $order->delivery_door ? 'Porte ' . $order->delivery_door : null,
+        ]);
+
+        $createdDt = $this->parseDateSafe($order->created_at) ?? now();
+        $deliveredDt = $this->parseDateSafe($order->delivered_at) ?? $this->parseDateSafe($order->updated_at);
+
+        $pdf = \Barryvdh\DomPDF\Facade\Pdf::loadView('pdf.order_receipt', [
+            'orderNumber' => $orderCode,
+            'orderedAt' => $createdDt->format('d/m/Y à H:i'),
+            'deliveredAt' => $deliveredDt?->format('d/m/Y à H:i'),
+            'restaurantName' => $order->restaurant?->name ?? 'Restaurant Partenaire Foodi',
+            'restaurantAddress' => $shop?->address ?? 'Agadir, Maroc',
+            'restaurantIce' => $order->restaurant?->ice_number ?? null,
+            'customerName' => $order->delivery_recipient_name ?? $order->customer?->name ?? $user->name ?? 'Client Foodi',
+            'customerPhone' => $order->delivery_recipient_phone ?? $order->customer?->phone_number ?? $user->phone_number ?? null,
+            'deliveryAddress' => implode(', ', $addressParts) ?: 'Agadir',
+            'items' => $mappedItems,
+            'subtotal' => $subtotal,
+            'deliveryFee' => $deliveryFee,
+            'smallOrderFee' => $smallOrderFee,
+            'tipAmount' => $tipAmount,
+            'totalAmount' => $totalAmount,
+            'paymentMethod' => 'Paiement sécurisé Foodi',
+            'driverName' => $driver?->name ?? null,
+            'logoBase64' => $logoBase64,
+        ])->setPaper('a4', 'portrait');
+
+        return $pdf->download('recu-foodi-' . Str::slug($orderCode) . '.pdf');
+    }
+    
     private function persistConfirmedOrderToDatabase(array $pending, ?int $driverUserId = null): Order
     {
         return DB::transaction(function () use ($pending, $driverUserId) {

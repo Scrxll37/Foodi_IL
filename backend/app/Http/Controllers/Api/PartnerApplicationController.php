@@ -146,6 +146,7 @@ class PartnerApplicationController extends Controller
                 'license_photo_path' => $licensePrivatePath,
                 'cin_recto_path' => $cinPrivatePath,
                 'registration_card_path' => $regCardPrivatePath,
+                'vehicle_photo_path' => $vehiclePrivatePath,
                 'approval_status' => 'pending',
                 'applied_at' => now(),
                 'is_online' => false,
@@ -185,7 +186,7 @@ class PartnerApplicationController extends Controller
         });
     }
 
-   public function showDriverPrivateFile(Request $request, int $driverUserId, string $fileType): BinaryFileResponse
+    public function showDriverPrivateFile(Request $request, int $driverUserId, string $fileType): BinaryFileResponse
     {
         $user = $this->resolveUser($request);
         if (!$user) {
@@ -212,8 +213,11 @@ class PartnerApplicationController extends Controller
         $columnMap = [
             'avatar' => 'avatar_path',
             'cin' => 'cin_recto_path',
+            'cin_back' => 'cin_verso_path',
             'license' => 'license_photo_path',
             'registration' => 'registration_card_path',
+            'insurance' => 'insurance_path',
+            'vehicle' => 'vehicle_photo_path',
         ];
 
         if (!isset($columnMap[$fileType])) {
@@ -221,17 +225,55 @@ class PartnerApplicationController extends Controller
         }
 
         $profile = DriverProfile::where('user_id', $driverUserId)->firstOrFail();
-        $path = (string) ($profile->{$columnMap[$fileType]} ?? '');
+        $rawPath = str_replace('\\', '/', (string) ($profile->{$columnMap[$fileType]} ?? ''));
 
-        if ($path === '' || str_contains($path, '..') || !str_starts_with($path, 'private/drivers/')) {
+        if ($rawPath === '' && $fileType === 'vehicle') {
+            $matches = array_merge(
+                glob(storage_path('app/private/drivers/documents/vehicle-' . $driverUserId . '-*')) ?: [],
+                glob(storage_path('app/private/private/drivers/documents/vehicle-' . $driverUserId . '-*')) ?: []
+            );
+            if (!empty($matches)) {
+                $fullPath = $matches[0];
+                $mimeType = @mime_content_type($fullPath) ?: 'application/octet-stream';
+
+                return response()->file($fullPath, [
+                    'Content-Type' => $mimeType,
+                    'Cache-Control' => 'private, no-store, max-age=0',
+                    'X-Content-Type-Options' => 'nosniff',
+                ]);
+            }
+        }
+
+        if ($rawPath === '' || str_contains($rawPath, '..')) {
             abort(404);
         }
 
-        if (!Storage::disk('local')->exists($path)) {
+        $clean = ltrim($rawPath, '/');
+        $withoutPrivate = preg_replace('#^private/#', '', $clean);
+
+        if (!str_starts_with($withoutPrivate, 'drivers/')) {
             abort(404);
         }
 
-       $fullPath = Storage::disk('local')->path($path);
+        $candidates = array_values(array_unique([
+            $clean,
+            'private/' . $withoutPrivate,
+            $withoutPrivate,
+        ]));
+
+        $matchedPath = null;
+        foreach ($candidates as $candidate) {
+            if (Storage::disk('local')->exists($candidate)) {
+                $matchedPath = $candidate;
+                break;
+            }
+        }
+
+        if (!$matchedPath) {
+            abort(404);
+        }
+
+        $fullPath = Storage::disk('local')->path($matchedPath);
         $mimeType = @mime_content_type($fullPath) ?: 'application/octet-stream';
 
         return response()->file($fullPath, [
@@ -345,6 +387,14 @@ class PartnerApplicationController extends Controller
                 'description' => !empty($validated['description']) ? trim($validated['description']) : null,
                 'rc_number' => trim($validated['rc_number']),
                 'ice_number' => $validated['ice_number'],
+                'customization_options' => [
+                    'manager_cin' => $validated['manager_cin'] ?? null,
+                    'manager_phone' => $validated['manager_phone'] ?? null,
+                    'iban_rib' => $validated['iban_rib'] ?? null,
+                    'opening_hours' => $validated['opening_hours'] ?? '11:00 - 23:00',
+                    'cuisine' => $validated['cuisine'] ?? 'Restauration',
+                    'menu_path' => $menuPrivatePath,
+                ],
                 'approval_status' => 'pending',
                 'status' => 'inactive',
                 'applied_at' => now(),
@@ -434,6 +484,12 @@ class PartnerApplicationController extends Controller
             ->get()
             ->map(function ($dp) {
                 $uid = (string) $dp->user_id;
+                $vehicleFiles = array_merge(
+                    glob(storage_path('app/private/drivers/documents/vehicle-' . $uid . '-*')) ?: [],
+                    glob(storage_path('app/private/private/drivers/documents/vehicle-' . $uid . '-*')) ?: []
+                );
+                $hasVehiclePhoto = !empty($dp->vehicle_photo_path) || !empty($vehicleFiles);
+
                 return [
                     'id' => (string) $dp->id,
                     'userId' => $uid,
@@ -451,8 +507,11 @@ class PartnerApplicationController extends Controller
                     'photoUrl' => '/api/secure/drivers/' . $uid . '/avatar',
                     'documents' => [
                         'cinPhotoUrl' => '/api/secure/drivers/' . $uid . '/cin',
+                        'cinBackUrl' => $dp->cin_verso_path ? '/api/secure/drivers/' . $uid . '/cin_back' : '',
                         'licensePhotoUrl' => '/api/secure/drivers/' . $uid . '/license',
                         'registrationCardUrl' => '/api/secure/drivers/' . $uid . '/registration',
+                        'insuranceUrl' => $dp->insurance_path ? '/api/secure/drivers/' . $uid . '/insurance' : '',
+'vehiclePhotoUrl' => !empty($dp->vehicle_photo_path) ? '/api/secure/drivers/' . $uid . '/vehicle' : '',
                     ],
                 ];
             });
@@ -461,21 +520,35 @@ class PartnerApplicationController extends Controller
             ->orderBy('created_at', 'desc')
             ->get()
             ->map(function ($r) {
+                $opts = is_array($r->customization_options)
+                    ? $r->customization_options
+                    : (json_decode($r->customization_options ?? '[]', true) ?: []);
+
                 return [
                     'id' => (string) $r->id,
                     'slug' => $r->slug,
                     'name' => $r->name,
                     'managerName' => $r->manager_name ?? 'Gérant',
+                    'managerCin' => $opts['manager_cin'] ?? '',
+                    'managerPhone' => $opts['manager_phone'] ?? $r->phone_number,
                     'phone' => $r->phone_number,
                     'email' => $r->email ?? '',
-                    'cuisine' => $r->cuisine ?? 'Restauration',
+                    'cuisine' => $opts['cuisine'] ?? ($r->cuisine ?? 'Restauration'),
                     'neighborhood' => $r->neighborhood ?? 'Agadir',
+                    'city' => $r->city ?? 'Agadir',
                     'address' => $r->address,
+                    'lat' => (float) ($r->latitude ?? 30.4278),
+                    'lng' => (float) ($r->longitude ?? -9.5981),
+                    'description' => $r->description ?? '',
                     'rcNumber' => $r->rc_number ?? '',
                     'iceNumber' => $r->ice_number ?? '',
+                    'ibanRib' => $opts['iban_rib'] ?? '',
+                    'openingHours' => $opts['opening_hours'] ?? '11:00 - 23:00',
+                    'avgPrepMinutes' => (int) ($r->estimated_prep_time_minutes ?? 25),
                     'status' => 'pending',
-                    'appliedDate' => $r->applied_at ? date('d M Y', strtotime($r->applied_at)) : 'Récemment',
+                    'appliedDate' => $r->applied_at ? date('d/m/Y', strtotime($r->applied_at)) : ($r->created_at ? $r->created_at->format('d/m/Y') : 'Récemment'),
                     'logo' => $r->logo_path ?: '/images/restaurants/crusti.jpg',
+                    'cover' => $r->cover_image_path ?: '/images/restaurants/crusti.jpg',
                     'rating' => (float) ($r->rating_cache ?? 5.0),
                     'totalOrders' => 0,
                     'branches' => [],
@@ -779,11 +852,12 @@ class PartnerApplicationController extends Controller
         }
 
         $filename = $filePrefix . '-' . Str::random(20) . '.' . $sanitized['extension'];
-        $relativePath = 'private/' . trim($subDir, '/') . '/' . $filename;
+        $cleanSubDir = preg_replace('#^private/#', '', trim($subDir, '/'));
+        $relativePath = $cleanSubDir . '/' . $filename;
 
         Storage::disk('local')->put($relativePath, $sanitized['binary']);
 
-        return $relativePath;
+        return 'private/' . $relativePath;
     }
 
     private function savePublicBase64Image(?string $base64Data, string $subDir, string $filePrefix): ?string

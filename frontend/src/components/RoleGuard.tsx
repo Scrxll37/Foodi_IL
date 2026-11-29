@@ -25,7 +25,7 @@ export const RoleGuard: React.FC<RoleGuardProps> = ({ allowedRoles, children }) 
   const { user } = useApp();
   const location = useLocation();
 
-  const effectiveRole: UserRole | "guest" = user.isLoggedIn ? user.role : "guest";
+  const effectiveRole: UserRole | "guest" = (user.isLoggedIn && user.role) ? user.role : "guest";
 
    const isAdminPreview =
     user.isLoggedIn &&
@@ -43,7 +43,7 @@ export const RoleGuard: React.FC<RoleGuardProps> = ({ allowedRoles, children }) 
       return <Navigate to={`/login?redirect=${redirect}`} replace />;
     }
 
-    return <Navigate to={getDefaultHomeForRole(user.role)} replace />;
+    return <Navigate to={getDefaultHomeForRole(user.role || "client")} replace />;
   }
 
   return <>{children}</>;

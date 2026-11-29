@@ -146,6 +146,7 @@ export interface UserProfile {
   email: string;
   isLoggedIn: boolean;
   role?: UserRole;
+  restaurantId?: string;
   /** Assigned branch ID when logged in as a specific branch account */
   branchId?: string;
   notifyTracking?: boolean;

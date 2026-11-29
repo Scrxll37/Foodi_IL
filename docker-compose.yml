@@ -1,0 +1,44 @@
+
+services:
+  frontend:
+    image: node:20-alpine
+    working_dir: /app
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+    ports:
+      - "3001:3000"
+    command: sh -c "npm install --legacy-peer-deps && npm run dev -- --host 0.0.0.0"
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    working_dir: /var/www/html
+    volumes:
+      - ./backend:/var/www/html
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    command: sh -c "composer install && php artisan serve --host=0.0.0.0"
+
+  db:
+    image: mysql:8.0
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: food_delivery_db
+      MYSQL_ROOT_PASSWORD: foodi_root_password
+    ports:
+      - "3307:3306"
+    volumes:
+      - foodi_db_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-pfoodi_root_password"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+volumes:
+  foodi_db_data:

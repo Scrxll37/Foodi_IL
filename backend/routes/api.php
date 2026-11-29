@@ -54,6 +54,7 @@ Route::post('/orders', [OrderController::class, 'store'])->middleware('throttle:
 Route::post('/orders/update', [OrderController::class, 'updateStatus']);
 Route::post('/orders/discard', [OrderController::class, 'discard']);
 Route::get('/orders/track/{token}', [OrderController::class, 'track']);
+Route::get('/orders/{orderId}/receipt-pdf', [OrderController::class, 'downloadReceiptPdf']);
 Route::post('/orders/{id}/search-driver', [OrderDispatchController::class, 'searchDriver']);
 
 Route::post('/orders/pending-request', [OrderController::class, 'createPendingRequest'])->middleware('throttle:sensitive-submit');
@@ -83,9 +84,15 @@ Route::get('/partners/check-application', [PartnerApplicationController::class, 
 Route::get('/admin/pending-applications', [PartnerApplicationController::class, 'pendingApplications']);
 Route::post('/admin/approve-application', [PartnerApplicationController::class, 'updateApplicationStatus']);
 
+// Admin platform management
+Route::get('/admin/users', [\App\Http\Controllers\Api\AdminUserController::class, 'index']);
+Route::put('/admin/users/{id}/password', [\App\Http\Controllers\Api\AdminUserController::class, 'updatePassword']);
+Route::patch('/admin/users/{id}/ban', [\App\Http\Controllers\Api\AdminUserController::class, 'toggleBan']);
+Route::get('/admin/drivers', [\App\Http\Controllers\Api\AdminUserController::class, 'drivers']);
+
 Route::get('/secure/drivers/{driverUserId}/{fileType}', [PartnerApplicationController::class, 'showDriverPrivateFile'])
     ->whereNumber('driverUserId')
-    ->whereIn('fileType', ['avatar', 'cin', 'license', 'registration']);
+    ->whereIn('fileType', ['avatar', 'cin', 'cin_back', 'license', 'registration', 'insurance', 'vehicle']);
 
 Route::post('/driver/location', [DriverDispatchController::class, 'updateLocation']);
 Route::get('/driver/offers', [DriverDispatchController::class, 'pollOffers']);

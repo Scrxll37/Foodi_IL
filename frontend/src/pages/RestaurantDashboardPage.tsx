@@ -1579,6 +1579,7 @@ export const RestaurantDashboardPage: React.FC = () => {
         restaurantFallback={{
           name: storeForm.name || activeRestaurant?.name,
           logo: activeRestaurant?.logo,
+          cover: activeRestaurant?.cover,
           address: storeForm.address || activeRestaurant?.address
         }}
         resolveItemImage={resolveItemImage}

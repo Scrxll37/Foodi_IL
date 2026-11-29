@@ -11,7 +11,6 @@ use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\OrderItemOption;
 use App\Models\OrderStatusLog;
-use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -73,9 +72,22 @@ class DriverDispatchController extends Controller
         }
     }
 
-    /**
-     * POST /api/driver/location
-     */
+    private function findAssignedDriverOrder($id, ?int $userId): ?Order
+    {
+        $query = Order::where(function ($q) use ($id) {
+            $q->where('order_number', (string) $id);
+            if (is_numeric($id)) {
+                $q->orWhere('id', (int) $id);
+            }
+        });
+
+        if ($userId) {
+            $query->where('driver_id', $userId);
+        }
+
+        return $query->first();
+    }
+
     public function updateLocation(Request $request): JsonResponse
     {
         $userId = $this->resolveDriverUserId($request);
@@ -109,10 +121,6 @@ class DriverDispatchController extends Controller
         return response()->json(['success' => true]);
     }
 
-    /**
-     * GET /api/driver/offers?user_id=...
-     * Dispatches 10s nearest-driver waves for restaurant-accepted orders awaiting 2/2 confirmation
-     */
     public function pollOffers(Request $request): JsonResponse
     {
         $userId = $this->resolveDriverUserId($request);
@@ -138,7 +146,6 @@ class DriverDispatchController extends Controller
             $dLat = (float) ($driverProfile?->current_latitude ?? 30.4278);
             $dLng = (float) ($driverProfile?->current_longitude ?? -9.5981);
 
-            // 1. Check pre-DB pending orders accepted by restaurant (Step 1/2 done, waiting for Step 2/2 Driver!)
             foreach ($this->listPendingOrders() as $p) {
                 $rawStatus = (string) ($p['rawStatus'] ?? '');
                 if (!in_array($rawStatus, ['accepted', 'preparing', 'ready_for_pickup'], true)) {
@@ -158,7 +165,6 @@ class DriverDispatchController extends Controller
                 break;
             }
 
-            // 2. Fallback: check any unassigned MySQL orders
             if (!$offeredOrder) {
                 $offer = Order::with(['restaurant', 'branch', 'items'])
                     ->whereNull('driver_id')
@@ -189,10 +195,6 @@ class DriverDispatchController extends Controller
         ]);
     }
 
-    /**
-     * POST /api/driver/offers/{id}/accept
-     * Accepts either a pending queue token (committing 2/2 order to MySQL!) or a MySQL order ID
-     */
     public function acceptOffer(Request $request, $id): JsonResponse
     {
         $userId = $this->resolveDriverUserId($request);
@@ -215,7 +217,6 @@ class DriverDispatchController extends Controller
             ], 422);
         }
 
-        // 1. Check if $id matches a pending confirmation order (token or order number)
         $matchedPending = null;
         foreach ($this->listPendingOrders() as $p) {
             if ((string) ($p['token'] ?? '') === (string) $id || (string) ($p['id'] ?? '') === (string) $id) {
@@ -241,8 +242,12 @@ class DriverDispatchController extends Controller
             ]);
         }
 
-        // 2. Otherwise claim an existing MySQL order
-        $updated = Order::where('id', $id)
+        $updated = Order::where(function ($q) use ($id) {
+                $q->where('order_number', (string) $id);
+                if (is_numeric($id)) {
+                    $q->orWhere('id', (int) $id);
+                }
+            })
             ->whereNull('driver_id')
             ->whereIn('status', [
                 OrderStatus::Accepted->value,
@@ -262,17 +267,27 @@ class DriverDispatchController extends Controller
             ], 409);
         }
 
-        Delivery::where('order_id', $id)->update([
-            'driver_id' => $userId,
-            'status' => DeliveryStatus::Assigned,
-        ]);
+        $order = Order::with(['restaurant', 'branch', 'items'])
+            ->where('driver_id', $userId)
+            ->where(function ($q) use ($id) {
+                $q->where('order_number', (string) $id);
+                if (is_numeric($id)) {
+                    $q->orWhere('id', (int) $id);
+                }
+            })
+            ->first();
+
+        if ($order) {
+            Delivery::where('order_id', $order->id)->update([
+                'driver_id' => $userId,
+                'status' => DeliveryStatus::Assigned,
+            ]);
+        }
 
         DriverProfile::where('user_id', $userId)->update([
             'is_available' => false,
             'is_online' => true,
         ]);
-
-        $order = Order::with(['restaurant', 'branch', 'items'])->find($id);
 
         return response()->json([
             'success' => true,
@@ -281,9 +296,6 @@ class DriverDispatchController extends Controller
         ]);
     }
 
-    /**
-     * POST /api/driver/offers/{id}/decline
-     */
     public function declineOffer(Request $request, $id): JsonResponse
     {
         $userId = $this->resolveDriverUserId($request);
@@ -299,7 +311,12 @@ class DriverDispatchController extends Controller
             }
         }
 
-        $order = Order::where('id', $id)
+        $order = Order::where(function ($q) use ($id) {
+                $q->where('order_number', (string) $id);
+                if (is_numeric($id)) {
+                    $q->orWhere('id', (int) $id);
+                }
+            })
             ->whereNull('driver_id')
             ->where('offered_driver_id', $userId)
             ->first();
@@ -313,13 +330,10 @@ class DriverDispatchController extends Controller
         return response()->json(['success' => true]);
     }
 
-    /**
-     * POST /api/driver/orders/{id}/arrive
-     */
     public function markArrived(Request $request, $id): JsonResponse
     {
         $userId = $this->resolveDriverUserId($request);
-        $order = Order::where('id', $id)->where('driver_id', $userId)->first();
+        $order = $this->findAssignedDriverOrder($id, $userId);
 
         if (!$order) {
             return response()->json(['success' => false, 'message' => 'Commande introuvable'], 404);
@@ -340,19 +354,17 @@ class DriverDispatchController extends Controller
         ]);
     }
 
-    /**
-     * POST /api/driver/orders/{id}/pickup
-     */
     public function confirmPickupWithCode(Request $request, $id): JsonResponse
     {
         $userId = $this->resolveDriverUserId($request);
-        $order = Order::where('id', $id)->where('driver_id', $userId)->first();
+        $order = $this->findAssignedDriverOrder($id, $userId);
 
         if (!$order) {
             return response()->json(['success' => false, 'message' => 'Commande introuvable'], 404);
         }
 
-        $inputCode = preg_replace('/[^0-9]/', '', (string) $request->input('pickup_code', ''));
+        $rawCode = $request->input('pickup_code') ?? $request->input('code') ?? '';
+        $inputCode = preg_replace('/[^0-9]/', '', (string) $rawCode);
         $expectedCode = trim((string) ($order->pickup_verification_code ?: $order->pickup_code ?: substr((string) $order->order_number, -4)));
 
         if (strlen($inputCode) !== 4 || $inputCode !== $expectedCode) {
@@ -382,13 +394,10 @@ class DriverDispatchController extends Controller
         ]);
     }
 
-    /**
-     * POST /api/driver/orders/{id}/deliver
-     */
     public function markDelivered(Request $request, $id): JsonResponse
     {
         $userId = $this->resolveDriverUserId($request);
-        $order = Order::where('id', $id)->where('driver_id', $userId)->first();
+        $order = $this->findAssignedDriverOrder($id, $userId);
 
         if (!$order) {
             return response()->json(['success' => false, 'message' => 'Commande introuvable'], 404);
@@ -414,9 +423,6 @@ class DriverDispatchController extends Controller
         ]);
     }
 
-    /**
-     * Persist confirmed 2/2 pending order into MySQL when driver accepts
-     */
     private function persistConfirmedOrderToDatabase(array $pending, int $driverUserId): Order
     {
         return DB::transaction(function () use ($pending, $driverUserId) {
@@ -541,9 +547,6 @@ class DriverDispatchController extends Controller
         });
     }
 
-    /**
-     * 10-second nearest-driver wave dispatcher for both pending 2/2 orders and unassigned MySQL orders
-     */
     private function runDispatchWaves(): void
     {
         $busyDriverIds = Order::whereNotNull('driver_id')
@@ -565,7 +568,6 @@ class DriverDispatchController extends Controller
             return;
         }
 
-        // 1. Dispatch pending 2/2 orders already accepted by the restaurant
         foreach ($this->listPendingOrders() as $p) {
             if (!in_array((string) ($p['rawStatus'] ?? ''), ['accepted', 'preparing', 'ready_for_pickup'], true)) {
                 continue;
@@ -629,7 +631,6 @@ class DriverDispatchController extends Controller
             }
         }
 
-        // 2. Also dispatch any unassigned MySQL orders
         $unassignedOrders = Order::with(['restaurant', 'branch'])
             ->whereNull('driver_id')
             ->whereIn('status', [

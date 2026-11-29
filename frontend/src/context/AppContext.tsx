@@ -434,8 +434,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       email: userDetails.email || (!isPhone ? identifier : ""),
       phone: userDetails.phone || (isPhone ? identifier : ""),
       role: userDetails.role || "client",
-      restaurantId: userDetails.restaurantId ?? userDetails.restaurant_id ?? null,
-      branchId: userDetails.branchId ?? userDetails.branch_id ?? null,
+      restaurantId: userDetails.restaurantId ? String(userDetails.restaurantId) : (userDetails.restaurant_id ? String(userDetails.restaurant_id) : undefined),
+      branchId: userDetails.branchId ? String(userDetails.branchId) : (userDetails.branch_id ? String(userDetails.branch_id) : undefined),
       isLoggedIn: true,
     };
     setRememberSession(shouldRemember);

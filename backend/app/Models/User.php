@@ -27,6 +27,9 @@ class User extends Authenticatable
         'last_login_at',
         'last_login_ip',
         'last_device_fingerprint',
+        'banned_at',
+        'ban_reason',
+        'suspended_until',
     ];
 
     protected $hidden = [
