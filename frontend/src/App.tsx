@@ -7,6 +7,7 @@ import { RestaurantsPage } from "./pages/RestaurantsPage";
 import { RestaurantDetailPage } from "./pages/RestaurantDetailPage";
 import { MyAddressPage } from "./pages/MyAddressPage";
 import { LoginPage } from "./pages/LoginPage";
+import { GlobalOrderRatingWatcher } from "./components/GlobalOrderRatingWatcher";
 import { RegisterPage } from "./pages/RegisterPage";
 import { ResetPasswordPage } from "./pages/ResetPasswordPage";
 import { DashboardPage } from "./pages/DashboardPage";
@@ -36,11 +37,7 @@ const getHomeForRole = (role?: UserRole): string => {
   }
 };
 
-interface RoleRouteProps {
-  children: React.ReactElement;
-  allowedRoles: Array<UserRole | "guest">;
-  requireAuth?: boolean;
-}
+ 
 
 interface RoleRouteProps {
   children: React.ReactElement;
@@ -105,9 +102,12 @@ const CustomerOnlyOverlays: React.FC = () => {
       <ConflictModal />
       <CartDrawer />
       <NotificationDrawer />
+      {user.isLoggedIn && <GlobalOrderRatingWatcher />}
     </>
   );
 };
+
+
 
 export const App: React.FC = () => {
   return (

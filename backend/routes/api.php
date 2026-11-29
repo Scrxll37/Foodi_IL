@@ -84,6 +84,9 @@ Route::get('/partners/check-application', [PartnerApplicationController::class, 
 Route::get('/admin/pending-applications', [PartnerApplicationController::class, 'pendingApplications']);
 Route::post('/admin/approve-application', [PartnerApplicationController::class, 'updateApplicationStatus']);
 
+
+Route::post('/reviews', [\App\Http\Controllers\Api\ReviewController::class, 'store']);
+
 // Admin platform management
 Route::get('/admin/users', [\App\Http\Controllers\Api\AdminUserController::class, 'index']);
 Route::put('/admin/users/{id}/password', [\App\Http\Controllers\Api\AdminUserController::class, 'updatePassword']);
