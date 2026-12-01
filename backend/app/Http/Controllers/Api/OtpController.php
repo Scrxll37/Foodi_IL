@@ -3,24 +3,19 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\SendOtpRequest;
+use App\Http\Requests\VerifyOtpRequest;
 use App\Models\User;
 use Illuminate\Http\JsonResponse;
-use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 
 require_once base_path('storage/EmailSender/EmailSender.php');
 
 class OtpController extends Controller
 {
-    public function send(Request $request): JsonResponse
+    public function send(SendOtpRequest $request): JsonResponse
     {
-        $request->validate([
-            'email'     => ['nullable', 'email'],
-            'new_email' => ['nullable', 'email'],
-            'user_id'   => ['nullable'],
-            'name'      => ['nullable', 'string'],
-            'type'      => ['nullable', 'in:email_change,register,login'],
-        ]);
+        $request->validated();
 
         $isEmailChange = $request->filled('new_email') || $request->input('type') === 'email_change';
         $targetEmail = strtolower(trim($request->input('new_email') ?? $request->input('email', '')));
@@ -90,14 +85,9 @@ class OtpController extends Controller
         ]);
     }
 
-    public function verify(Request $request): JsonResponse
+    public function verify(VerifyOtpRequest $request): JsonResponse
     {
-        $request->validate([
-            'email'     => ['nullable', 'email'],
-            'new_email' => ['nullable', 'email'],
-            'code'      => ['required', 'digits:6'],
-            'user_id'   => ['nullable'],
-        ]);
+        $request->validated();
 
         $targetEmail = strtolower(trim($request->input('new_email') ?? $request->input('email', '')));
         $cacheKey = 'otp_code_' . sha1($targetEmail);

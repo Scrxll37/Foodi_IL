@@ -72,19 +72,7 @@ export const AdminHeader: React.FC<AdminHeaderProps> = ({
             <span className="hidden sm:inline">Actualiser</span>
           </button>
 
-          <button
-            type="button"
-            onClick={onExportPdf}
-            disabled={exportingPdf}
-            className="px-3.5 py-2 rounded-xl bg-[#0B1020] hover:bg-[#1a2238] text-white text-xs font-black flex items-center gap-1.5 cursor-pointer disabled:opacity-60 shadow-sm"
-          >
-            {exportingPdf ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            ) : (
-              <Download className="w-3.5 h-3.5 text-[#FF5A00]" />
-            )}
-            <span className="hidden sm:inline">Rapport PDF</span>
-          </button>
+           
 
           <div className="hidden xl:flex items-center gap-2 pl-2 border-l border-[#0B1020]/10 text-xs">
             <span

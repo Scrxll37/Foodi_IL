@@ -1,3 +1,5 @@
+import { apiFetchBlob } from "../services/api";
+
 export const DEFAULT_AVATAR =
   "data:image/svg+xml;utf8," +
   encodeURIComponent(
@@ -118,56 +120,12 @@ export async function fetchProtectedAdminImage(
 
   if (!fullUrl) return null;
 
-  const token =
-    localStorage.getItem("token") ||
-    localStorage.getItem("auth_token") ||
-    localStorage.getItem("admin_token") ||
-    localStorage.getItem("foodi_token") ||
-    "";
-
-  let userId = "";
-  try {
-    const rawUser =
-      localStorage.getItem("user") ||
-      localStorage.getItem("auth_user") ||
-      localStorage.getItem("foodi_user");
-    if (rawUser) {
-      const parsed = JSON.parse(rawUser);
-      if (parsed?.id) userId = String(parsed.id);
-    }
-  } catch {}
-
-  if (!userId && typeof document !== "undefined") {
-    const match = document.cookie.match(/(?:^|;\s*)foodi_session=([^;]+)/);
-    if (match) {
-      try {
-        const parsed = JSON.parse(decodeURIComponent(match[1]));
-        if (parsed?.id) userId = String(parsed.id);
-      } catch {}
-    }
-  }
-
-  const headers: Record<string, string> = {
-    Accept: "image/*,*/*;q=0.8",
-  };
-  if (token) {
-    headers.Authorization = `Bearer ${token}`;
-  }
-  if (userId) {
-    headers["X-User-Id"] = userId;
-  }
-
-  const res = await fetch(fullUrl, {
+  const blob = await apiFetchBlob(fullUrl, {
     method: "GET",
-    headers,
-    credentials: "include",
+    headers: {
+      Accept: "image/*,*/*;q=0.8",
+    },
   });
-
-  if (!res.ok) {
-    throw new Error(`Image fetch failed (${res.status}) for ${fullUrl}`);
-  }
-
-  const blob = await res.blob();
   return URL.createObjectURL(blob);
 }
 

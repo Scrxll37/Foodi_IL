@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\StoreCustomerAddressRequest;
 use App\Models\CustomerAddress;
 use App\Models\User;
 use Illuminate\Http\JsonResponse;
@@ -32,23 +33,9 @@ class CustomerAddressController extends Controller
         ]);
     }
 
-    public function store(Request $request): JsonResponse
+    public function store(StoreCustomerAddressRequest $request): JsonResponse
     {
-        $validated = $request->validate([
-            'id' => 'nullable',
-            'user_id' => 'nullable',
-            'type' => 'nullable|string',
-            'neighborhood' => 'nullable|string',
-            'street' => 'nullable|string',
-            'city' => 'nullable|string',
-            'lat' => 'nullable|numeric',
-            'lng' => 'nullable|numeric',
-            'buildingNameNumber' => 'nullable|string',
-            'floorNumber' => 'nullable|string',
-            'doorNumber' => 'nullable|string',
-            'instructions' => 'nullable|string',
-            'isDefault' => 'nullable|boolean',
-        ]);
+        $validated = $request->validated();
 
         $user = $this->resolveUser($request);
         if (!$user) {

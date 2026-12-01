@@ -1,3 +1,5 @@
+export type LatLng = [number, number];
+
 export interface DishOption {
   drinks?: string[];
   sides?: string[];
@@ -47,6 +49,9 @@ export interface RestaurantBranch {
   phone?: string;
   logo?: string;
   isOpen?: boolean;
+  autoAcceptOrders?: boolean;
+  auto_accept_orders?: boolean;
+  avgPrepMinutes?: number;
   /** Optional branch-specific manager email or ID for multi-branch isolation */
   managerEmail?: string;
   managerId?: string | number;

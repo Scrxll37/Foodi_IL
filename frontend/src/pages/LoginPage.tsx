@@ -15,7 +15,7 @@ import {
 import { useApp } from "../context/AppContext";
 import { AuthLayoutShell } from "../components/AuthLayoutShell";
 import { OtpInput } from "../components/OtpInput";
-import { apiLogin, apiForgotPassword } from "../services/api";
+import { apiLogin, apiForgotPassword, setAuthToken } from "../services/api";
 
 export const LoginPage: React.FC = () => {
   const navigate = useNavigate();
@@ -45,9 +45,7 @@ export const LoginPage: React.FC = () => {
 
   const completeLoginSuccess = useCallback(
     (res: any, fallbackIdentifier: string) => {
-      if (res.token) {
-        localStorage.setItem("token", res.token);
-      }
+      setAuthToken(res.token);
 
       login(res.user.email || fallbackIdentifier, {
         ...res.user,
@@ -60,7 +58,7 @@ export const LoginPage: React.FC = () => {
       } else if (res.user.role === "driver") {
         dest = "/driver";
       } else if (res.user.role === "restaurant") {
-        dest = "/restaurant-dashboard";
+        dest = "/restaurant";
       } else {
         const isSpecialPartnerOrDriver =
           redirectPath.startsWith("/postuler-coursier") ||

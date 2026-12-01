@@ -1,4 +1,4 @@
-import { AdminCourier, AdminRestaurant, AdminUserAccount, PlatformPricingSettings } from "../types/adminTypes";
+import { AdminUserAccount } from "../types/adminTypes";
 
 export function downloadCsvFile(filename: string, headers: string[], rows: (string | number)[][]) {
   const escapeCell = (val: string | number) => {

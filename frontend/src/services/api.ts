@@ -1,6 +1,67 @@
 import { Restaurant, CuisineType, UserAddress, OrderRecord, FoodiNotification, UserProfile } from "../types";
+import type {
+  CreateAdminUserPayload,
+  CreateBranchPayload,
+  CuisineTypeItem,
+  DriverEditForm,
+  UpdateUserProfilePayload,
+} from "../types/adminTypes";
+
+export function getApiBaseUrl(): string {
+  return (import.meta as any).env?.VITE_API_URL || "/api";
+}
 
 const API_BASE_URL = "/api";
+
+export function getAuthToken(): string {
+  if (typeof window === "undefined") return "";
+  return (
+    localStorage.getItem("token") ||
+    localStorage.getItem("auth_token") ||
+    localStorage.getItem("admin_token") ||
+    localStorage.getItem("foodi_token") ||
+    ""
+  );
+}
+
+export function setAuthToken(token?: string | null): void {
+  if (typeof window === "undefined") return;
+  if (token) {
+    localStorage.setItem("token", token);
+  }
+}
+
+export function clearAuthToken(): void {
+  if (typeof window === "undefined") return;
+  localStorage.removeItem("token");
+  localStorage.removeItem("auth_token");
+  localStorage.removeItem("admin_token");
+  localStorage.removeItem("foodi_token");
+}
+
+export function getStoredUserId(): string {
+  if (typeof window === "undefined") return "";
+  try {
+    const rawUser =
+      localStorage.getItem("user") ||
+      localStorage.getItem("auth_user") ||
+      localStorage.getItem("foodi_user");
+    if (rawUser) {
+      const parsed = JSON.parse(rawUser);
+      if (parsed?.id) return String(parsed.id);
+    }
+  } catch {}
+  if (typeof document !== "undefined") {
+    const match = document.cookie.match(/(?:^|;\s*)foodi_session=([^;]+)/);
+    if (match) {
+      try {
+        const parsed = JSON.parse(decodeURIComponent(match[1]));
+        if (parsed?.id) return String(parsed.id);
+      } catch {}
+    }
+  }
+  return "";
+}
 
 export const DEFAULT_TARIFS: PlatformTarifs = {
   pricePerKm: 4,
@@ -89,14 +150,19 @@ function setCached<T>(key: string, data: T): void {
 
 export async function apiFetch<T>(endpoint: string, options?: RequestInit): Promise<T> {
   const url = `${API_BASE_URL}${endpoint}`;
+  const token = getAuthToken();
+  const userId = getStoredUserId();
   const response = await fetch(url, {
+    credentials: "include",
+    ...options,
     headers: {
       "Accept": "application/json",
       "Content-Type": "application/json",
       "X-Device-Fingerprint": getDeviceFingerprint(),
+      ...(token ? { "Authorization": `Bearer ${token}` } : {}),
+      ...(userId ? { "X-User-Id": userId } : {}),
       ...(options?.headers || {}),
     },
-    ...options,
   });
 
   if (!response.ok) {
@@ -678,16 +744,26 @@ export interface RestaurantApplyPayload {
   user_id?: string | number;
   name: string;
   manager_name: string;
+  manager_cin?: string;
   phone_number: string;
+  manager_phone?: string;
   email?: string;
   address: string;
   neighborhood?: string;
+  latitude?: number;
+  longitude?: number;
+  lat?: number;
+  lng?: number;
   cuisine?: string;
+  opening_hours?: string;
+  avg_prep_minutes?: number;
   rc_number?: string;
   ice_number?: string;
+  iban_rib?: string;
   description?: string;
   logo_path?: string;
   cover_image_path?: string;
+  menu_image_path?: string;
 }
 
 export async function apiApplyDriver(payload: DriverApplyPayload): Promise<{ success: boolean; message: string; data?: any }> {
@@ -863,4 +939,255 @@ export async function updateRestaurantProfileApi(
   memoryCache.delete("restaurants_all");
   memoryCache.delete(`restaurant_${restaurantOrBranchId}`);
   return res.data || res.restaurant || res;
+}
+
+export async function apiFetchBlob(
+  endpointOrUrl: string,
+  options?: RequestInit
+): Promise<Blob> {
+  const token = getAuthToken();
+  const userId = getStoredUserId();
+  const url =
+    endpointOrUrl.startsWith("http://") ||
+    endpointOrUrl.startsWith("https://") ||
+    endpointOrUrl.startsWith("/api/")
+      ? endpointOrUrl
+      : `${getApiBaseUrl()}${endpointOrUrl.startsWith("/") ? endpointOrUrl : `/${endpointOrUrl}`}`;
+
+  const response = await fetch(url, {
+    credentials: "include",
+    ...options,
+    headers: {
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(userId ? { "X-User-Id": userId } : {}),
+      ...(options?.headers || {}),
+    },
+  });
+
+  if (!response.ok) {
+    const errText = await response.text().catch(() => "");
+    throw new Error(errText || `Download error (${response.status})`);
+  }
+
+  return response.blob();
+}
+
+export async function apiDownloadPdf(
+  endpointOrUrl: string,
+  options?: RequestInit
+): Promise<Blob> {
+  return apiFetchBlob(endpointOrUrl, {
+    cache: "no-store",
+    ...options,
+    headers: {
+      Accept: "application/pdf",
+      ...(options?.body ? { "Content-Type": "application/json" } : {}),
+      ...(options?.headers || {}),
+    },
+  });
+}
+
+// =========================================================
+// Admin API helpers
+// =========================================================
+export async function fetchAdminUsers(): Promise<any> {
+  return apiFetch<any>("/admin/users", {
+    headers: getAuthHeaders(),
+  });
+}
+
+function getAuthHeaders(): Record<string, string> {
+  const token = getAuthToken();
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
+export async function createAdminUser(payload: CreateAdminUserPayload): Promise<any> {
+  const data = await apiFetch<any>("/admin/users", {
+    method: "POST",
+    headers: getAuthHeaders(),
+    body: JSON.stringify(payload),
+  });
+  return data?.user ?? data?.data ?? data;
+}
+
+export async function updateAdminUserProfile(
+  userId: string | number,
+  payload: UpdateUserProfilePayload
+): Promise<any> {
+  return apiFetch<any>(`/admin/users/${encodeURIComponent(String(userId))}`, {
+    method: "PUT",
+    headers: getAuthHeaders(),
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function resetAdminUserPassword(
+  userId: string | number,
+  password: string
+): Promise<any> {
+  return apiFetch<any>(`/admin/users/${encodeURIComponent(String(userId))}/password`, {
+    method: "PUT",
+    headers: getAuthHeaders(),
+    body: JSON.stringify({ password }),
+  });
+}
+
+export async function toggleAdminUserBan(
+  userId: string | number,
+  isBanned: boolean,
+  reason?: string
+): Promise<any> {
+  return apiFetch<any>(`/admin/users/${encodeURIComponent(String(userId))}/ban`, {
+    method: "PATCH",
+    headers: getAuthHeaders(),
+    body: JSON.stringify({ is_banned: isBanned, ban_reason: reason }),
+  });
+}
+
+export async function fetchAdminDrivers(): Promise<any> {
+  return apiFetch<any>("/admin/drivers", {
+    headers: getAuthHeaders(),
+  });
+}
+
+export async function updateAdminDriver(
+  driverId: string | number,
+  payload: Partial<DriverEditForm>
+): Promise<any> {
+  return apiFetch<any>(`/admin/drivers/${encodeURIComponent(String(driverId))}`, {
+    method: "PUT",
+    headers: getAuthHeaders(),
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function fetchAdminCuisineTypes(): Promise<CuisineTypeItem[]> {
+  const json = await apiFetch<any>("/admin/cuisine-types", {
+    headers: getAuthHeaders(),
+  });
+  if (Array.isArray(json?.cuisine_types)) return json.cuisine_types;
+  if (Array.isArray(json?.data)) return json.data;
+  if (Array.isArray(json)) return json;
+  return [];
+}
+
+export async function createAdminRestaurantBranch(
+  restaurantId: string | number,
+  payload: CreateBranchPayload
+): Promise<any> {
+  return apiFetch<any>(
+    `/admin/restaurants/${encodeURIComponent(String(restaurantId))}/branches`,
+    {
+      method: "POST",
+      headers: getAuthHeaders(),
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export async function savePlatformTarifs(payload: {
+  price_per_km: number;
+  min_delivery_fee: number;
+  small_order_threshold: number;
+  small_order_fee: number;
+  default_commission_rate: number;
+}): Promise<any> {
+  return apiFetch<any>("/settings/tarifs", {
+    method: "POST",
+    headers: getAuthHeaders(),
+    body: JSON.stringify(payload),
+  });
+}
+
+// =========================================================
+// Pending order confirmation & dispatch helpers
+// =========================================================
+export async function createPendingOrderRequest(payload: CreateOrderPayload): Promise<any> {
+  return apiFetch<any>("/orders/pending-request", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function pollPendingOrderRequest(requestId: string): Promise<any> {
+  return apiFetch<any>(`/orders/pending-request/${encodeURIComponent(requestId)}`);
+}
+
+export async function cancelPendingOrderRequest(requestId: string): Promise<void> {
+  await apiFetch(`/orders/pending-request/${encodeURIComponent(requestId)}/cancel`, {
+    method: "POST",
+  }).catch(() => {});
+}
+
+export async function searchOrderDriver(orderId: string | number): Promise<any> {
+  return apiFetch<any>(`/orders/${encodeURIComponent(String(orderId))}/search-driver`, {
+    method: "POST",
+    headers: getAuthHeaders(),
+  });
+}
+
+// =========================================================
+// PDF report & receipt download helpers
+// =========================================================
+export async function downloadCustomerOrderReceiptPdf(
+  orderId: string | number,
+  userId?: string | number
+): Promise<Blob> {
+  const qs = userId ? `?user_id=${encodeURIComponent(String(userId))}` : "";
+  return apiDownloadPdf(`/orders/${encodeURIComponent(String(orderId))}/receipt-pdf${qs}`, {
+    method: "GET",
+  });
+}
+
+export async function downloadRestaurantReceiptPdf(payload: Record<string, unknown>): Promise<Blob> {
+  return apiDownloadPdf("/restaurant/reports/receipt-pdf", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function downloadRestaurantStatisticsPdf(
+  payload?: Record<string, unknown>
+): Promise<Blob> {
+  if (!payload) {
+    return apiDownloadPdf("/restaurant/reports/statistics-pdf", { method: "GET" });
+  }
+  return apiDownloadPdf("/restaurant/reports/statistics-pdf", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function downloadRestaurantApplicationPdf(
+  payload: Record<string, unknown>
+): Promise<Blob> {
+  return apiDownloadPdf("/restaurant/reports/application-pdf", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function downloadDriverApplicationPdf(
+  payload: Record<string, unknown>
+): Promise<Blob> {
+  return apiDownloadPdf("/driver/reports/application-pdf", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function downloadDriverOrderReceiptPdf(
+  orderId: string | number,
+  params: URLSearchParams
+): Promise<Blob> {
+  return apiDownloadPdf(
+    `/driver/orders/${encodeURIComponent(String(orderId))}/receipt-pdf?${params.toString()}`,
+    { method: "GET" }
+  );
+}
+
+export async function downloadDriverStatementPdf(params: URLSearchParams): Promise<Blob> {
+  return apiDownloadPdf(`/driver/statement-pdf?${params.toString()}`, {
+    method: "GET",
+  });
 }

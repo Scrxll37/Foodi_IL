@@ -48,32 +48,21 @@ import { OrderReceiptModal } from "../components/OrderReceiptModal";
 import { getRealRating } from "../components/RestaurantCard";
 import {
   apiFetch,
+  downloadRestaurantStatisticsPdf,
   fetchOrders,
   fetchRestaurants,
   fetchRestaurant,
+  searchOrderDriver,
   updateOrderStatus,
   saveRestaurant
 } from "../services/api";
-import { Restaurant, Dish, MenuCategory } from "../types";
+import { Restaurant, RestaurantBranch, Dish, MenuCategory } from "../types";
+import { downloadBlobFile } from "../utils/formatters";
 
 type TabType = "orders" | "menu" | "finance" | "history" | "settings";
 type OrderStageFilter = "all" | "pending" | "kitchen" | "ready";
 type FinancePeriod = "today" | "week" | "month" | "all";
 type DishWithCategory = Dish & { categoryName?: string };
-
-interface RestaurantBranch {
-  id: string | number;
-  name: string;
-  neighborhood?: string;
-  address?: string;
-  phone?: string;
-  isOpen?: boolean;
-  autoAcceptOrders?: boolean;
-  auto_accept_orders?: boolean;
-  avgPrepMinutes?: number;
-  managerEmail?: string;
-  managerId?: string | number;
-}
 
 const MAX_IMAGE_BYTES = 1.5 * 1024 * 1024;
 
@@ -675,23 +664,10 @@ export const RestaurantDashboardPage: React.FC = () => {
     let isMounted = true;
 
     const pingCouriers = async () => {
-      const token = localStorage.getItem("token") || localStorage.getItem("auth_token") || "";
-      const apiBase = (import.meta as any).env?.VITE_API_URL || "/api";
-
       for (const ord of unassignedActive) {
         const orderId = ord.id;
         try {
-          const res = await fetch(`${apiBase}/orders/${orderId}/search-driver`, {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              Accept: "application/json",
-              ...(token ? { Authorization: `Bearer ${token}` } : {})
-            }
-          });
-
-          if (!res.ok) continue;
-          const data = await res.json();
+          const data = await searchOrderDriver(orderId);
           if (!isMounted) return;
 
           if (data.assigned) {
@@ -875,44 +851,26 @@ export const RestaurantDashboardPage: React.FC = () => {
           amount: Number(o.subtotal ?? o.total ?? 0)
         }));
 
-      const token = localStorage.getItem("token") || localStorage.getItem("auth_token") || "";
-      const apiBase = (import.meta as any).env?.VITE_API_URL || "/api";
-
-      const response = await fetch(`${apiBase}/restaurant/reports/statistics-pdf`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "application/pdf",
-          ...(token ? { Authorization: `Bearer ${token}` } : {})
-        },
-        body: JSON.stringify({
-          restaurantName: storeForm.name || activeRestaurant.name,
-          isSiege,
-          scopeLabel,
-          periodLabel: periodLabels[financePeriod],
-          totalFoodSales: financeStats.totalFoodSales,
-          orderCount: financeStats.orderCount,
-          avgBasket: financeStats.avgBasket,
-          rating: realRating,
-          reviewCount: verifiedReviewCount,
-          branchBreakdown: isSiege ? financeStats.branchBreakdown : [],
-          recentOrders: validOrdersForPdf
-        })
+      const blob = await downloadRestaurantStatisticsPdf({
+        restaurantName: storeForm.name || activeRestaurant.name,
+        isSiege,
+        scopeLabel,
+        periodLabel: periodLabels[financePeriod],
+        totalFoodSales: financeStats.totalFoodSales,
+        orderCount: financeStats.orderCount,
+        avgBasket: financeStats.avgBasket,
+        rating: realRating,
+        reviewCount: verifiedReviewCount,
+        branchBreakdown: isSiege ? financeStats.branchBreakdown : [],
+        recentOrders: validOrdersForPdf
       });
 
-      if (!response.ok) throw new Error("PDF generation failed");
-
-      const blob = await response.blob();
-      const url = window.URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = `rapport-${(storeForm.name || "restaurant")
-        .toLowerCase()
-        .replace(/\s+/g, "-")}-${new Date().toISOString().slice(0, 10)}.pdf`;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      window.URL.revokeObjectURL(url);
+      downloadBlobFile(
+        blob,
+        `rapport-${(storeForm.name || "restaurant")
+          .toLowerCase()
+          .replace(/\s+/g, "-")}-${new Date().toISOString().slice(0, 10)}.pdf`
+      );
     } catch {
     } finally {
       setExportingPdf(false);

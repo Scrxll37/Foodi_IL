@@ -4,7 +4,7 @@ import { useApp } from "../context/AppContext";
 import { AuthLayoutShell } from "../components/AuthLayoutShell";
 import { PhoneCountryInput } from "../components/PhoneCountryInput";
 import { OtpInput } from "../components/OtpInput";
-import { apiFetch, apiRegister } from "../services/api";
+import { apiFetch, apiRegister, setAuthToken } from "../services/api";
 
 export const RegisterPage: React.FC = () => {
   const navigate = useNavigate();
@@ -169,9 +169,7 @@ export const RegisterPage: React.FC = () => {
 
         if (res.success && res.user) {
           localStorage.removeItem("foodi_reg_lock_until");
-          if (res.token) {
-            localStorage.setItem("token", res.token);
-          }
+          setAuthToken(res.token);
           login(res.user.email || email.trim(), {
             id: res.user.id,
             name: res.user.name,

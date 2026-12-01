@@ -18,6 +18,11 @@ import {
   XCircle
 } from "lucide-react";
 import { useApp } from "../context/AppContext";
+import {
+  downloadCustomerOrderReceiptPdf,
+  downloadRestaurantReceiptPdf,
+} from "../services/api";
+import { downloadBlobFile } from "../utils/formatters";
 
 interface OrderReceiptModalProps {
   order: any | null;
@@ -151,78 +156,32 @@ export const OrderReceiptModal: React.FC<OrderReceiptModalProps> = ({
     setDownloadingPdf(true);
 
     try {
-      const token = localStorage.getItem("token") || localStorage.getItem("auth_token") || "";
-      const apiBase = (import.meta as any).env?.VITE_API_URL || "/api";
-
       if (viewerRole === "customer") {
         const targetOrderId = order.dbId || order.id;
         if (!targetOrderId || !isDelivered) return;
-        const userIdQuery = user?.id ? `?user_id=${encodeURIComponent(String(user.id))}` : "";
-
-        const response = await fetch(
-          `${apiBase}/orders/${encodeURIComponent(String(targetOrderId))}/receipt-pdf${userIdQuery}`,
-          {
-            method: "GET",
-            credentials: "include",
-            headers: {
-              Accept: "application/pdf",
-              ...(token ? { Authorization: `Bearer ${token}` } : {}),
-              ...(user?.id ? { "X-User-Id": String(user.id) } : {})
-            }
-          }
-        );
-
-        if (!response.ok) return;
-
-        const blob = await response.blob();
-        const url = window.URL.createObjectURL(blob);
-        const link = document.createElement("a");
-        link.href = url;
-        link.download = `recu-foodi-${orderRef.toLowerCase()}.pdf`;
-        document.body.appendChild(link);
-        link.click();
-        link.remove();
-        window.URL.revokeObjectURL(url);
+        const blob = await downloadCustomerOrderReceiptPdf(targetOrderId, user?.id);
+        downloadBlobFile(blob, `recu-foodi-${orderRef.toLowerCase()}.pdf`);
       } else {
-        const response = await fetch(`${apiBase}/restaurant/reports/receipt-pdf`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Accept: "application/pdf",
-            ...(token ? { Authorization: `Bearer ${token}` } : {})
-          },
-          body: JSON.stringify({
-            orderId: orderRef,
-            date: String(order.date || ""),
-            statusLabel: statusBadge.label,
-            restaurantName,
-            restaurantAddress,
-            customerName: String(order.customerName || "Client Foodi"),
-            neighborhood: String(order.neighborhood || ""),
-            courierName: String(order.courierName || ""),
-            items: items.map((it: any) => ({
-              name: String(it.name || "Article"),
-              quantity: Number(it.quantity || 1),
-              price: Number(it.price || 0),
-              options: it.options ? String(it.options) : ""
-            })),
-            subtotal,
-            deliveryFee,
-            total
-          })
+        const blob = await downloadRestaurantReceiptPdf({
+          orderId: orderRef,
+          date: String(order.date || ""),
+          statusLabel: statusBadge.label,
+          restaurantName,
+          restaurantAddress,
+          customerName: String(order.customerName || "Client Foodi"),
+          neighborhood: String(order.neighborhood || ""),
+          courierName: String(order.courierName || ""),
+          items: items.map((it: any) => ({
+            name: String(it.name || "Article"),
+            quantity: Number(it.quantity || 1),
+            price: Number(it.price || 0),
+            options: it.options ? String(it.options) : ""
+          })),
+          subtotal,
+          deliveryFee,
+          total
         });
-
-        if (!response.ok) return;
-
-        const blob = await response.blob();
-        const url = window.URL.createObjectURL(blob);
-        const link = document.createElement("a");
-        link.href = url;
-        link.download = `recu-foodi-${orderRef.toLowerCase()}.pdf`;
-        document.body.appendChild(link);
-        link.click();
-        link.remove();
-        window.URL.revokeObjectURL(url);
+        downloadBlobFile(blob, `recu-foodi-${orderRef.toLowerCase()}.pdf`);
       }
     } catch {
     } finally {

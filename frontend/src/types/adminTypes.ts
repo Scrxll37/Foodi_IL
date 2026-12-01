@@ -1,4 +1,7 @@
-import React from "react";
+import type React from "react";
+import type { RestaurantBranch } from "./index";
+
+export type { RestaurantBranch };
 
 export interface DriverReview {
   id: string;
@@ -39,16 +42,6 @@ export interface AdminCourier {
     insuranceUrl?: string;
   };
   reviews: DriverReview[];
-}
-
-export interface RestaurantBranch {
-  id: string;
-  name: string;
-  neighborhood: string;
-  address: string;
-  lat: number;
-  lng: number;
-  phone: string;
 }
 
 export interface AdminRestaurant {
@@ -112,6 +105,87 @@ export interface AdminUserAccount {
   lastLoginAt?: string | null;
   lastLoginIp?: string | null;
   avatarUrl?: string | null;
+}
+
+export interface CreateBranchPayload {
+  restaurantId?: string;
+  branchName: string;
+  neighborhood: string;
+  city: string;
+  address: string;
+  phone: string;
+  openingHours: string;
+  lat: number;
+  lng: number;
+  managerName: string;
+  managerEmail: string;
+  managerPhone: string;
+  managerPassword: string;
+}
+
+export interface CuisineTypeItem {
+  id: number | string;
+  name: string;
+  description?: string | null;
+  slug?: string | null;
+  icon_path?: string | null;
+  image_path?: string | null;
+  created_at?: string | null;
+}
+
+export interface UpdateUserProfilePayload {
+  name: string;
+  email: string;
+  phone: string;
+  role: string;
+}
+
+export interface CreateAdminUserPayload {
+  name: string;
+  email: string;
+  phone: string;
+  password: string;
+  role: "client" | "driver" | "restaurant" | "admin";
+}
+
+export interface DriverEditForm {
+  fullName: string;
+  phone: string;
+  email: string;
+  cin: string;
+  vehicleType: "motorcycle" | "car" | "bicycle";
+  vehicleBrand: string;
+  vehicleModel: string;
+  vehiclePlate: string;
+  licenseNumber: string;
+  status: "pending" | "active" | "suspended" | "rejected";
+  isOnline: boolean;
+}
+
+export interface RestaurantEditForm {
+  name: string;
+  managerName: string;
+  managerCin?: string;
+  managerPhone?: string;
+  phone: string;
+  email: string;
+  cuisine?: string;
+  description?: string;
+  neighborhood?: string;
+  city?: string;
+  address?: string;
+  lat?: number;
+  lng?: number;
+  rcNumber: string;
+  iceNumber: string;
+  patenteNumber?: string;
+  ibanRib?: string;
+  openingHours?: string;
+  commissionRate: number;
+  deliveryPricingMode: "km" | "fixed";
+  customDeliveryFee: number;
+  avgPrepMinutes?: number;
+  status: "pending" | "active" | "suspended" | "rejected";
 }
 
 export type AdminTab =

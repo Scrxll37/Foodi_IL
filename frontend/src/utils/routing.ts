@@ -1,4 +1,6 @@
-export type LatLng = [number, number];
+import type { LatLng } from "../types";
+
+export type { LatLng };
 
 export interface RouteGeometry {
   points: LatLng[];
@@ -163,4 +165,31 @@ export async function fetchRoadRoute(from: LatLng, to: LatLng): Promise<LatLng[]
   const fallback = generateStreetGridFallback(from, to);
   routeCache.set(cacheKey, fallback);
   return fallback;
+}
+
+export async function reverseGeocodeCoords(
+  latitude: number,
+  longitude: number
+): Promise<{ road: string; district: string } | null> {
+  try {
+    const res = await fetch(
+      `https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}&zoom=18&addressdetails=1`,
+      { headers: { "Accept-Language": "fr" } }
+    );
+    if (!res.ok) return null;
+    const data = await res.json();
+    const addr = data.address || {};
+    const road =
+      addr.road ||
+      addr.pedestrian ||
+      addr.suburb ||
+      addr.neighbourhood ||
+      data.name ||
+      "Agadir";
+    const district =
+      addr.suburb || addr.neighbourhood || addr.city_district || "Agadir";
+    return { road, district };
+  } catch {
+    return null;
+  }
 }

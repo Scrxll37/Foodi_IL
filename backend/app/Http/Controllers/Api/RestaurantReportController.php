@@ -3,26 +3,16 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\ExportApplicationPdfRequest;
+use App\Http\Requests\ExportReceiptPdfRequest;
+use App\Http\Requests\ExportStatisticsPdfRequest;
 use Barryvdh\DomPDF\Facade\Pdf;
-use Illuminate\Http\Request;
 
 class RestaurantReportController extends Controller
 {
-    public function exportStatisticsPdf(Request $request)
+    public function exportStatisticsPdf(ExportStatisticsPdfRequest $request)
     {
-        $validated = $request->validate([
-            'restaurantName' => 'required|string|max:255',
-            'isSiege' => 'required|boolean',
-            'scopeLabel' => 'required|string|max:255',
-            'periodLabel' => 'required|string|max:100',
-            'totalFoodSales' => 'required|numeric',
-            'orderCount' => 'required|integer',
-            'avgBasket' => 'required|numeric',
-            'rating' => 'nullable|numeric',
-            'reviewCount' => 'required|integer',
-            'branchBreakdown' => 'nullable|array',
-            'recentOrders' => 'nullable|array',
-        ]);
+        $validated = $request->validated();
 
         $data = array_merge($validated, [
             'generatedAt' => now()->format('d/m/Y à H:i'),
@@ -36,25 +26,9 @@ class RestaurantReportController extends Controller
         return $pdf->download($filename);
     }
 
-    public function exportApplicationPdf(Request $request)
+    public function exportApplicationPdf(ExportApplicationPdfRequest $request)
     {
-        $validated = $request->validate([
-            'reference' => 'required|string|max:100',
-            'restaurantName' => 'required|string|max:255',
-            'cuisine' => 'required|string|max:150',
-            'neighborhood' => 'required|string|max:150',
-            'address' => 'required|string|max:255',
-            'phone' => 'required|string|max:50',
-            'email' => 'required|email|max:255',
-            'openingHours' => 'nullable|string|max:100',
-            'avgPrepMinutes' => 'nullable|integer',
-            'managerName' => 'required|string|max:255',
-            'managerCin' => 'required|string|max:50',
-            'managerPhone' => 'required|string|max:50',
-            'rcNumber' => 'required|string|max:100',
-            'iceNumber' => 'required|string|max:20',
-            'ibanRib' => 'nullable|string|max:50',
-        ]);
+        $validated = $request->validated();
 
         $logoBase64 = null;
         if (extension_loaded('gd') && file_exists(public_path('images/logo.png'))) {
@@ -79,22 +53,9 @@ class RestaurantReportController extends Controller
     }
 
 
-    public function exportReceiptPdf(Request $request)
+    public function exportReceiptPdf(ExportReceiptPdfRequest $request)
     {
-        $validated = $request->validate([
-            'orderId' => 'required|string|max:100',
-            'date' => 'nullable|string|max:100',
-            'statusLabel' => 'nullable|string|max:100',
-            'restaurantName' => 'required|string|max:255',
-            'restaurantAddress' => 'nullable|string|max:255',
-            'customerName' => 'nullable|string|max:255',
-            'neighborhood' => 'nullable|string|max:255',
-            'courierName' => 'nullable|string|max:255',
-            'items' => 'required|array|min:1',
-            'subtotal' => 'required|numeric',
-            'deliveryFee' => 'nullable|numeric',
-            'total' => 'required|numeric',
-        ]);
+        $validated = $request->validated();
 
         $data = array_merge([
             'date' => now()->format('d/m/Y H:i'),

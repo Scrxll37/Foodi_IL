@@ -5,7 +5,7 @@ import {
   ShieldCheck,
   ZoomIn
 } from "lucide-react";
-import { AdminCourier } from "../../types/adminTypes";
+import { AdminCourier, DriverEditForm } from "../../types/adminTypes";
 import {
   resolveAdminImageUrl,
   fetchProtectedAdminImage,
@@ -17,19 +17,7 @@ import {
 
 interface AdminDriverDossierProps {
   dossier: AdminCourier;
-  editForm: {
-    fullName: string;
-    phone: string;
-    email: string;
-    cin: string;
-    vehicleType: "motorcycle" | "car" | "bicycle";
-    vehicleBrand: string;
-    vehicleModel: string;
-    vehiclePlate: string;
-    licenseNumber: string;
-    status: "pending" | "active" | "suspended" | "rejected";
-    isOnline: boolean;
-  };
+  editForm: DriverEditForm;
   setEditForm: React.Dispatch<React.SetStateAction<any>>;
   onSave: () => void;
   savingAction: boolean;
@@ -51,7 +39,7 @@ export const AdminDriverDossier: React.FC<AdminDriverDossierProps> = ({
   const [blobAvatarUrl, setBlobAvatarUrl] = useState<string | null>(null);
   const [blobDocs, setBlobDocs] = useState<Record<string, string>>({});
 
-const docList = [
+  const docList = [
     { label: "CIN Recto", url: dossier.documents?.cinPhotoUrl },
     { label: "CIN Verso", url: dossier.documents?.cinBackUrl },
     { label: "Permis de conduire", url: dossier.documents?.licensePhotoUrl },
@@ -114,11 +102,17 @@ const docList = [
     dossier.documents?.registrationCardUrl,
     dossier.documents?.insuranceUrl,
     dossier.documents?.vehiclePhotoUrl,
-
   ]);
 
   const avatarSrc =
     blobAvatarUrl || resolveAdminImageUrl(dossier.photoUrl, DEFAULT_AVATAR);
+
+  const cinIdentifier = (editForm.cin || dossier.cin || "").trim() || dossier.id;
+  const numericRating =
+    typeof dossier.rating === "number" && Number.isFinite(dossier.rating)
+      ? dossier.rating
+      : Number(dossier.rating);
+  const hasRating = Number.isFinite(numericRating) && numericRating > 0;
 
   const renderStatusBadge = (status: string) => {
     const s = String(status || "").toLowerCase();
@@ -184,7 +178,7 @@ const docList = [
                 {dossier.fullName}
               </h2>
               {renderStatusBadge(dossier.status)}
-              <span className="text-xs font-bold text-[#7A8194]">ID: {dossier.id}</span>
+              <span className="text-xs font-bold text-[#7A8194]">CIN: {cinIdentifier}</span>
             </div>
             <p className="text-xs text-[#7A8194] mt-0.5">
               Candidature soumise le {dossier.appliedDate} • {dossier.phone}
@@ -284,10 +278,10 @@ const docList = [
         </div>
         <div className="bg-white p-4 rounded-2xl border border-[#0B1020]/8">
           <span className="text-[10px] font-black uppercase text-[#7A8194] block">
-            Note moyenne
+            Note réelle
           </span>
           <span className="text-xl font-black text-[#FF5A00]">
-            {dossier.rating.toFixed(1)} ★
+            {hasRating ? `${numericRating.toFixed(1)} ★` : "—"}
           </span>
         </div>
         <div className="bg-white p-4 rounded-2xl border border-[#0B1020]/8 flex items-center justify-between">
@@ -428,7 +422,7 @@ const docList = [
                 className="w-full px-3 py-2 rounded-xl border border-[#0B1020]/12 font-bold focus:outline-none focus:border-[#FF5A00]"
               />
             </div>
-            <div>
+            <div className="sm:col-span-2">
               <label className="font-bold text-[#7A8194] block mb-1">Statut compte</label>
               <select
                 value={editForm.status}
@@ -444,22 +438,6 @@ const docList = [
                 <option value="pending">En attente</option>
                 <option value="suspended">Suspendu</option>
                 <option value="rejected">Refusé</option>
-              </select>
-            </div>
-            <div>
-              <label className="font-bold text-[#7A8194] block mb-1">Disponibilité</label>
-              <select
-                value={editForm.isOnline ? "online" : "offline"}
-                onChange={(e) =>
-                  setEditForm({
-                    ...editForm,
-                    isOnline: e.target.value === "online",
-                  })
-                }
-                className="w-full px-3 py-2 rounded-xl border border-[#0B1020]/12 bg-white font-bold focus:outline-none focus:border-[#FF5A00]"
-              >
-                <option value="online">En ligne</option>
-                <option value="offline">Hors ligne</option>
               </select>
             </div>
           </div>

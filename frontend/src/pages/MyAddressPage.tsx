@@ -18,8 +18,8 @@ import { HomeHeader } from "../components/HomeHeader";
 import { MobileBottomNav } from "../components/MobileBottomNav";
 import { useApp } from "../context/AppContext";
 import { UserAddress } from "../types";
-
-const AGADIR_CENTER: [number, number] = [30.4278, -9.5981];
+import { AGADIR_CENTER } from "../utils/agadir";
+import { reverseGeocodeCoords } from "../utils/routing";
 
 const AGADIR_BOUNDS: L.LatLngBoundsExpression = [
   [30.25, -9.75],
@@ -107,27 +107,11 @@ export const MyAddressPage: React.FC = () => {
   const reverseGeocode = async (latitude: number, longitude: number) => {
     setIsGeocoding(true);
     try {
-      const res = await fetch(
-        `https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}&zoom=18&addressdetails=1`,
-        { headers: { "Accept-Language": "fr" } }
-      );
-      if (res.ok) {
-        const data = await res.json();
-        const addr = data.address || {};
-        const road =
-          addr.road ||
-          addr.pedestrian ||
-          addr.suburb ||
-          addr.neighbourhood ||
-          data.name ||
-          "Agadir";
-        const district =
-          addr.suburb || addr.neighbourhood || addr.city_district || "Agadir";
-        setStreet(road);
-        setNeighborhood(district);
+      const result = await reverseGeocodeCoords(latitude, longitude);
+      if (result) {
+        setStreet(result.road);
+        setNeighborhood(result.district);
       }
-    } catch {
-      // Ignore network geocoding failure; coordinates are still saved
     } finally {
       setIsGeocoding(false);
     }

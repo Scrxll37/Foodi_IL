@@ -1,5 +1,5 @@
 import React from "react";
-import { Bike, FileSpreadsheet, Plus, Star, Store } from "lucide-react";
+import { FileSpreadsheet } from "lucide-react";
 import { AdminCourier, AdminRestaurant, PlatformPricingSettings } from "../../types/adminTypes";
 import {
   resolveAdminImageUrl,
@@ -16,7 +16,6 @@ interface AdminFleetAndPartnersTabProps {
   filteredRestaurants: AdminRestaurant[];
   statusFilter: string;
   onStatusFilterChange: (status: string) => void;
-  onOpenAddModal: () => void;
   onExportCsv: (scope: "couriers" | "restaurants") => void;
   onViewDriverDossier: (id: string) => void;
   onViewRestaurantDossier: (id: string) => void;
@@ -31,7 +30,6 @@ export const AdminFleetAndPartnersTab: React.FC<AdminFleetAndPartnersTabProps> =
   filteredRestaurants,
   statusFilter,
   onStatusFilterChange,
-  onOpenAddModal,
   onExportCsv,
   onViewDriverDossier,
   onViewRestaurantDossier,
@@ -73,7 +71,6 @@ export const AdminFleetAndPartnersTab: React.FC<AdminFleetAndPartnersTabProps> =
   if (tab === "livreurs") {
     return (
       <div className="bg-white rounded-3xl p-5 sm:p-6 border border-[#0B1020]/8 space-y-4">
-        {/* Header Controls */}
         <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#0B1020]/8">
           <div className="flex items-center gap-1.5 flex-wrap">
             {[
@@ -97,27 +94,16 @@ export const AdminFleetAndPartnersTab: React.FC<AdminFleetAndPartnersTabProps> =
             ))}
           </div>
 
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => onExportCsv("couriers")}
-              className="px-3 py-2 rounded-xl bg-[#FAF8F5] hover:bg-[#0B1020]/5 border border-[#0B1020]/10 text-xs font-black flex items-center gap-1.5 cursor-pointer transition-colors"
-            >
-              <FileSpreadsheet className="w-3.5 h-3.5 text-[#12A150]" />
-              <span>Exporter CSV</span>
-            </button>
-            <button
-              type="button"
-              onClick={onOpenAddModal}
-              className="px-3.5 py-2 rounded-xl bg-[#FF5A00] hover:bg-[#e04f00] text-white text-xs font-black flex items-center gap-1.5 cursor-pointer transition-colors"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Nouveau coursier</span>
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => onExportCsv("couriers")}
+            className="px-3 py-2 rounded-xl bg-[#FAF8F5] hover:bg-[#0B1020]/5 border border-[#0B1020]/10 text-xs font-black flex items-center gap-1.5 cursor-pointer transition-colors"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5 text-[#12A150]" />
+            <span>Exporter CSV</span>
+          </button>
         </div>
 
-        {/* Couriers Table */}
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead>
@@ -131,61 +117,68 @@ export const AdminFleetAndPartnersTab: React.FC<AdminFleetAndPartnersTabProps> =
               </tr>
             </thead>
             <tbody className="divide-y divide-[#0B1020]/6">
-              {filteredCouriers.map((c) => (
-                <tr key={c.id} className="hover:bg-[#FAF8F5]/80 transition-colors">
-                  <td className="py-3 px-3">
-                    <div className="flex items-center gap-2.5">
-                      <img
-                        src={resolveAdminImageUrl(c.photoUrl, DEFAULT_AVATAR)}
-                        alt={c.fullName}
-                        onError={(e) => handleAdminImageError(e, DEFAULT_AVATAR)}
-                        className="w-9 h-9 rounded-xl object-cover border border-[#0B1020]/8"
-                      />
-                      <div>
-                        <p className="font-black text-[#0B1020]">{c.fullName}</p>
-                        <p className="text-[11px] text-[#7A8194]">
-                          {c.phone} • CIN {c.cin || "—"}
-                        </p>
+              {filteredCouriers.map((c) => {
+                const numericRating = Number(c.rating);
+                const hasRating = Number.isFinite(numericRating) && numericRating > 0;
+
+                return (
+                  <tr key={c.id} className="hover:bg-[#FAF8F5]/80 transition-colors">
+                    <td className="py-3 px-3">
+                      <div className="flex items-center gap-2.5">
+                        <img
+                          src={resolveAdminImageUrl(c.photoUrl, DEFAULT_AVATAR)}
+                          alt={c.fullName}
+                          onError={(e) => handleAdminImageError(e, DEFAULT_AVATAR)}
+                          className="w-9 h-9 rounded-xl object-cover border border-[#0B1020]/8"
+                        />
+                        <div>
+                          <p className="font-black text-[#0B1020]">{c.fullName}</p>
+                          <p className="text-[11px] text-[#7A8194]">
+                            {c.phone} • CIN {c.cin || "—"}
+                          </p>
+                        </div>
                       </div>
-                    </div>
-                  </td>
-                  <td className="py-3 px-3">
-                    <span
-                      className={`px-2.5 py-1 rounded-full text-[10px] font-black inline-flex items-center gap-1 ${
-                        c.isOnline
-                          ? "bg-emerald-50 text-[#12A150]"
-                          : "bg-neutral-100 text-[#7A8194]"
-                      }`}
-                    >
+                    </td>
+                    <td className="py-3 px-3">
                       <span
-                        className={`w-1.5 h-1.5 rounded-full ${
-                          c.isOnline ? "bg-[#12A150]" : "bg-gray-400"
+                        className={`px-2.5 py-1 rounded-full text-[10px] font-black inline-flex items-center gap-1 ${
+                          c.isOnline
+                            ? "bg-emerald-50 text-[#12A150]"
+                            : "bg-neutral-100 text-[#7A8194]"
                         }`}
-                      />
-                      {c.isOnline ? "En ligne" : "Hors ligne"}
-                    </span>
-                  </td>
-                  <td className="py-3 px-3 font-semibold text-[#0B1020]">
-                    {c.vehicleBrand} {c.vehicleModel} ({c.vehiclePlate || "—"})
-                  </td>
-                  <td className="py-3 px-3 font-bold text-[#0B1020]">
-                    {c.totalDeliveries}{" "}
-                    <span className="text-[#FF5A00] font-black">
-                      ({c.rating.toFixed(1)}★)
-                    </span>
-                  </td>
-                  <td className="py-3 px-3">{renderStatusBadge(c.status)}</td>
-                  <td className="py-3 px-3 text-right">
-                    <button
-                      type="button"
-                      onClick={() => onViewDriverDossier(c.id)}
-                      className="px-3 py-1.5 rounded-xl bg-[#FAF8F5] hover:bg-[#0B1020] hover:text-white border border-[#0B1020]/10 text-[11px] font-black cursor-pointer transition-colors"
-                    >
-                      Dossier
-                    </button>
-                  </td>
-                </tr>
-              ))}
+                      >
+                        <span
+                          className={`w-1.5 h-1.5 rounded-full ${
+                            c.isOnline ? "bg-[#12A150]" : "bg-gray-400"
+                          }`}
+                        />
+                        {c.isOnline ? "En ligne" : "Hors ligne"}
+                      </span>
+                    </td>
+                    <td className="py-3 px-3 font-semibold text-[#0B1020]">
+                      {c.vehicleBrand} {c.vehicleModel} ({c.vehiclePlate || "—"})
+                    </td>
+                    <td className="py-3 px-3 font-bold text-[#0B1020]">
+                      {c.totalDeliveries}{" "}
+                      {hasRating && (
+                        <span className="text-[#FF5A00] font-black">
+                          ({numericRating.toFixed(1)}★)
+                        </span>
+                      )}
+                    </td>
+                    <td className="py-3 px-3">{renderStatusBadge(c.status)}</td>
+                    <td className="py-3 px-3 text-right">
+                      <button
+                        type="button"
+                        onClick={() => onViewDriverDossier(c.id)}
+                        className="px-3 py-1.5 rounded-xl bg-[#FAF8F5] hover:bg-[#0B1020] hover:text-white border border-[#0B1020]/10 text-[11px] font-black cursor-pointer transition-colors"
+                      >
+                        Dossier
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
               {filteredCouriers.length === 0 && (
                 <tr>
                   <td colSpan={6} className="py-8 text-center text-xs text-[#7A8194] font-bold">
@@ -200,10 +193,8 @@ export const AdminFleetAndPartnersTab: React.FC<AdminFleetAndPartnersTabProps> =
     );
   }
 
-  // tab === "restaurants"
   return (
     <div className="bg-white rounded-3xl p-5 sm:p-6 border border-[#0B1020]/8 space-y-4">
-      {/* Header Controls */}
       <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#0B1020]/8">
         <div className="flex items-center gap-1.5 flex-wrap">
           {[
@@ -227,27 +218,16 @@ export const AdminFleetAndPartnersTab: React.FC<AdminFleetAndPartnersTabProps> =
           ))}
         </div>
 
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => onExportCsv("restaurants")}
-            className="px-3 py-2 rounded-xl bg-[#FAF8F5] hover:bg-[#0B1020]/5 border border-[#0B1020]/10 text-xs font-black flex items-center gap-1.5 cursor-pointer transition-colors"
-          >
-            <FileSpreadsheet className="w-3.5 h-3.5 text-[#12A150]" />
-            <span>Exporter CSV</span>
-          </button>
-          <button
-            type="button"
-            onClick={onOpenAddModal}
-            className="px-3.5 py-2 rounded-xl bg-[#FF5A00] hover:bg-[#e04f00] text-white text-xs font-black flex items-center gap-1.5 cursor-pointer transition-colors"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Nouveau restaurant</span>
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={() => onExportCsv("restaurants")}
+          className="px-3 py-2 rounded-xl bg-[#FAF8F5] hover:bg-[#0B1020]/5 border border-[#0B1020]/10 text-xs font-black flex items-center gap-1.5 cursor-pointer transition-colors"
+        >
+          <FileSpreadsheet className="w-3.5 h-3.5 text-[#12A150]" />
+          <span>Exporter CSV</span>
+        </button>
       </div>
 
-      {/* Restaurants Table */}
       <div className="overflow-x-auto">
         <table className="w-full text-left text-xs">
           <thead>

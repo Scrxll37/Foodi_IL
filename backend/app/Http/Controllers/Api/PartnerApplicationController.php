@@ -4,6 +4,9 @@ namespace App\Http\Controllers\Api;
 
 use App\Enums\UserRole;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\ApplyDriverRequest;
+use App\Http\Requests\ApplyRestaurantRequest;
+use App\Http\Requests\ExportDriverApplicationPdfRequest;
 use App\Models\DriverProfile;
 use App\Models\Restaurant;
 use App\Models\User;
@@ -12,31 +15,16 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 class PartnerApplicationController extends Controller
 {
-    public function applyDriver(Request $request): JsonResponse
+    public function applyDriver(ApplyDriverRequest $request): JsonResponse
     {
-        $validated = $request->validate([
-            'cin_number' => ['required', 'string', 'regex:/^[A-Za-z]{1,2}\d{5,7}$/'],
-            'vehicle_type' => ['required', 'string', 'in:motorcycle'],
-            'license_number' => ['required', 'string', 'min:3', 'max:50'],
-            'vehicle_brand' => ['required', 'string', 'min:2', 'max:100'],
-            'vehicle_model' => ['required', 'string', 'min:1', 'max:100'],
-            'license_plate' => ['required', 'string', 'min:3', 'max:50'],
-            'user_id' => ['nullable'],
-            'phone' => ['required', 'string', 'min:9', 'max:50'],
-            'full_name' => ['required', 'string', 'min:3', 'max:150'],
-            'email' => ['required', 'email:rfc', 'max:255'],
-            'avatar_path' => ['required', 'string'],
-            'license_photo_path' => ['required', 'string'],
-            'cin_photo_path' => ['required', 'string'],
-            'vehicle_photo_path' => ['nullable', 'string'],
-            'registration_card_path' => ['required', 'string'],
-        ]);
+        $validated = $request->validated();
 
         $user = $this->resolveUser($request);
         if (!$user) {
@@ -59,6 +47,23 @@ class PartnerApplicationController extends Controller
             $cleanCin,
             $cleanPlate
         ) {
+            $hasRestaurantConflict = Restaurant::where('created_by', $userId)
+                ->whereIn('approval_status', ['pending', 'approved'])
+                ->exists()
+                || (Schema::hasTable('restaurant_managers') && DB::table('restaurant_managers')
+                    ->join('restaurants', 'restaurants.id', '=', 'restaurant_managers.restaurant_id')
+                    ->where('restaurant_managers.user_id', $userId)
+                    ->whereIn('restaurants.approval_status', ['pending', 'approved'])
+                    ->exists());
+
+            if ($hasRestaurantConflict) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Une demande ou un compte restaurant actif/en attente est déjà associé à ce compte. Impossible de postuler comme coursier.',
+                    'mutual_exclusion' => true,
+                ], 422);
+            }
+
             $existingByUser = DriverProfile::where('user_id', $userId)->first();
             if ($existingByUser) {
                 return response()->json([
@@ -283,29 +288,9 @@ class PartnerApplicationController extends Controller
         ]);
     }
 
-    public function applyRestaurant(Request $request): JsonResponse
+    public function applyRestaurant(ApplyRestaurantRequest $request): JsonResponse
     {
-        $validated = $request->validate([
-            'name' => ['required', 'string', 'min:2', 'max:150'],
-            'manager_name' => ['required', 'string', 'min:3', 'max:150'],
-            'manager_cin' => ['required', 'string', 'regex:/^[A-Za-z]{1,2}\d{5,7}$/'],
-            'phone_number' => ['required', 'string', 'min:9', 'max:50'],
-            'manager_phone' => ['required', 'string', 'min:9', 'max:50'],
-            'email' => ['required', 'email:rfc', 'max:255'],
-            'address' => ['required', 'string', 'min:6', 'max:255'],
-            'neighborhood' => ['required', 'string', 'min:2', 'max:100'],
-            'cuisine' => ['required', 'string', 'min:2', 'max:100'],
-            'opening_hours' => ['required', 'string', 'max:100'],
-            'avg_prep_minutes' => ['required', 'integer', 'min:5', 'max:90'],
-            'rc_number' => ['required', 'string', 'min:3', 'max:100'],
-            'ice_number' => ['required', 'string', 'regex:/^\d{15}$/'],
-            'iban_rib' => ['nullable', 'string', 'regex:/^\d{24}$/'],
-            'description' => ['nullable', 'string', 'max:1000'],
-            'user_id' => ['nullable'],
-            'logo_path' => ['required', 'string'],
-            'cover_image_path' => ['required', 'string'],
-            'menu_image_path' => ['required', 'string'],
-        ]);
+        $validated = $request->validated();
 
         $user = $this->resolveUser($request);
         if (!$user) {
@@ -325,6 +310,18 @@ class PartnerApplicationController extends Controller
             $cleanName,
             $cleanNeighborhood
         ) {
+            $hasDriverConflict = DriverProfile::where('user_id', $userId)
+                ->whereIn('approval_status', ['pending', 'approved'])
+                ->exists();
+
+            if ($hasDriverConflict) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Une candidature ou un profil coursier actif/en attente est déjà associé à ce compte. Impossible d\'inscrire un restaurant.',
+                    'mutual_exclusion' => true,
+                ], 422);
+            }
+
             $existingRestaurant = Restaurant::where('created_by', $userId)->first();
             if ($existingRestaurant) {
                 return response()->json([
@@ -371,6 +368,9 @@ class PartnerApplicationController extends Controller
                 ], 422);
             }
 
+            $lat = (float) ($validated['latitude'] ?? $validated['lat'] ?? 30.4278);
+            $lng = (float) ($validated['longitude'] ?? $validated['lng'] ?? -9.5981);
+
             $restaurant = Restaurant::create([
                 'name' => $cleanName,
                 'slug' => $slug,
@@ -380,8 +380,8 @@ class PartnerApplicationController extends Controller
                 'address' => trim($validated['address']),
                 'neighborhood' => $cleanNeighborhood,
                 'city' => 'Agadir',
-                'latitude' => 30.4278,
-                'longitude' => -9.5981,
+                'latitude' => $lat,
+                'longitude' => $lng,
                 'logo_path' => $logoPath,
                 'cover_image_path' => $coverPath,
                 'description' => !empty($validated['description']) ? trim($validated['description']) : null,
@@ -433,19 +433,9 @@ class PartnerApplicationController extends Controller
         });
     }
 
-    public function exportDriverApplicationPdf(Request $request)
+    public function exportDriverApplicationPdf(ExportDriverApplicationPdfRequest $request)
     {
-        $validated = $request->validate([
-            'reference' => ['required', 'string', 'max:50'],
-            'fullName' => ['required', 'string', 'max:150'],
-            'phone' => ['required', 'string', 'max:50'],
-            'email' => ['required', 'email', 'max:255'],
-            'cinNumber' => ['required', 'string', 'max:30'],
-            'licenseNumber' => ['required', 'string', 'max:50'],
-            'vehicleBrand' => ['required', 'string', 'max:100'],
-            'vehicleModel' => ['required', 'string', 'max:100'],
-            'licensePlate' => ['required', 'string', 'max:50'],
-        ]);
+        $validated = $request->validated();
 
         $logoBase64 = null;
         $logoFile = public_path('images/brand/logo.png');
@@ -664,6 +654,20 @@ class PartnerApplicationController extends Controller
                 User::where('id', $restaurant->created_by)->update([
                     'role' => $isApproved ? UserRole::RestaurantManager : UserRole::Customer,
                 ]);
+
+                if ($isApproved && Schema::hasTable('restaurant_managers')) {
+                    DB::table('restaurant_managers')->updateOrInsert(
+                        [
+                            'restaurant_id' => $restaurant->id,
+                            'user_id' => $restaurant->created_by,
+                        ],
+                        [
+                            'role' => 'owner',
+                            'updated_at' => now(),
+                            'created_at' => now(),
+                        ]
+                    );
+                }
 
                 try {
                     DB::table('notifications')->insert([

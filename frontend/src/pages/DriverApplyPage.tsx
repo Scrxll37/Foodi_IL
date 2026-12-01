@@ -25,7 +25,12 @@ import { HomeHeader } from "../components/HomeHeader";
 import { Footer } from "../components/Footer";
 import { Loader } from "../components/Loader";
 import { EmailOtpVerificationBox } from "../components/EmailOtpVerificationBox";
-import { apiApplyDriver, checkApplicationStatus } from "../services/api";
+import {
+  apiApplyDriver,
+  checkApplicationStatus,
+  downloadDriverApplicationPdf,
+} from "../services/api";
+import { downloadBlobFile } from "../utils/formatters";
 
 const MAX_IMAGE_BYTES = 1.5 * 1024 * 1024;
 
@@ -64,6 +69,7 @@ export const DriverApplyPage: React.FC = () => {
 
   const [checkingExisting, setCheckingExisting] = useState(true);
   const [alreadyApplied, setAlreadyApplied] = useState(false);
+  const [blockedByRestaurant, setBlockedByRestaurant] = useState(false);
   const [existingDriverStatus, setExistingDriverStatus] = useState<string | null>(null);
   const [existingDriverData, setExistingDriverData] = useState<any>(null);
 
@@ -85,6 +91,12 @@ export const DriverApplyPage: React.FC = () => {
       checkApplicationStatus(user.id)
         .then((res: any) => {
           if (!mounted) return;
+          if (
+            res?.hasRestaurantApplication &&
+            res?.restaurantStatus !== "rejected"
+          ) {
+            setBlockedByRestaurant(true);
+          }
           if (res?.hasDriverApplication) {
             setAlreadyApplied(true);
             setExistingDriverStatus(res.driverStatus);
@@ -260,46 +272,27 @@ export const DriverApplyPage: React.FC = () => {
     setDownloadingPdf(true);
 
     try {
-      const token = localStorage.getItem("token") || localStorage.getItem("auth_token") || "";
-      const apiBase = (import.meta as any).env?.VITE_API_URL || "/api";
       const refCode =
         refOverride || applicationRef || `DRV-${Date.now().toString().slice(-6)}`;
 
       const payloadName = overrideData?.full_name || fullName.trim();
 
-      const response = await fetch(`${apiBase}/driver/reports/application-pdf`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "application/pdf",
-          ...(token ? { Authorization: `Bearer ${token}` } : {})
-        },
-        body: JSON.stringify({
-          reference: refCode,
-          fullName: payloadName,
-          phone: overrideData?.phone || phone.trim(),
-          email: overrideData?.email || email.trim(),
-          cinNumber: (overrideData?.cin_number || cinNumber).trim().toUpperCase(),
-          licenseNumber: (overrideData?.license_number || licenseNumber).trim().toUpperCase(),
-          vehicleBrand: (overrideData?.vehicle_brand || vehicleBrand).trim(),
-          vehicleModel: (overrideData?.vehicle_model || vehicleModel).trim(),
-          licensePlate: (overrideData?.license_plate || licensePlate).trim().toUpperCase()
-        })
+      const blob = await downloadDriverApplicationPdf({
+        reference: refCode,
+        fullName: payloadName,
+        phone: overrideData?.phone || phone.trim(),
+        email: overrideData?.email || email.trim(),
+        cinNumber: (overrideData?.cin_number || cinNumber).trim().toUpperCase(),
+        licenseNumber: (overrideData?.license_number || licenseNumber).trim().toUpperCase(),
+        vehicleBrand: (overrideData?.vehicle_brand || vehicleBrand).trim(),
+        vehicleModel: (overrideData?.vehicle_model || vehicleModel).trim(),
+        licensePlate: (overrideData?.license_plate || licensePlate).trim().toUpperCase()
       });
 
-      if (!response.ok) throw new Error("Erreur génération récépissé PDF");
-
-      const blob = await response.blob();
-      const url = window.URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = `recepisse-coursier-${payloadName
-        .toLowerCase()
-        .replace(/\s+/g, "-")}.pdf`;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      window.URL.revokeObjectURL(url);
+      downloadBlobFile(
+        blob,
+        `recepisse-coursier-${payloadName.toLowerCase().replace(/\s+/g, "-")}.pdf`
+      );
     } catch {
     } finally {
       setDownloadingPdf(false);
@@ -494,7 +487,7 @@ export const DriverApplyPage: React.FC = () => {
           </div>
         </section>
 
-        {!alreadyApplied && !isSuccess && (
+        {!alreadyApplied && !blockedByRestaurant && !isSuccess && (
           <div className="bg-white rounded-3xl p-3 sm:p-4 border border-[#0B1020]/8 shadow-2xs">
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
               {[
@@ -551,7 +544,33 @@ export const DriverApplyPage: React.FC = () => {
           </div>
         )}
 
-        {alreadyApplied ? (
+        {blockedByRestaurant ? (
+          <div className="bg-white rounded-3xl p-8 sm:p-12 border border-[#0B1020]/8 text-center max-w-2xl mx-auto space-y-4 shadow-2xs">
+            <div className="w-16 h-16 rounded-3xl mx-auto flex items-center justify-center bg-[#FFF3EA] text-[#FF5A00]">
+              <AlertCircle className="w-9 h-9" />
+            </div>
+            <h2 className="text-xl sm:text-2xl font-black text-[#0B1020]">
+              Candidature coursier indisponible
+            </h2>
+            <p className="text-xs sm:text-sm text-[#7A8194] max-w-md mx-auto leading-relaxed">
+              Une demande ou un compte restaurant est déjà actif ou en cours d'examen sur ce compte. Un même utilisateur ne peut pas cumuler un profil restaurant et un profil livreur.
+            </p>
+            <div className="pt-2 flex items-center justify-center gap-3 flex-wrap">
+              <Link
+                to="/"
+                className="foodi-btn-primary px-6 py-3 rounded-2xl text-xs font-black inline-flex items-center gap-2"
+              >
+                <span>Retour à l'accueil</span>
+              </Link>
+              <Link
+                to="/devenir-partenaire"
+                className="px-6 py-3 rounded-2xl bg-[#FAF8F5] hover:bg-[#0B1020] hover:text-white border border-[#0B1020]/10 text-xs font-black transition-colors"
+              >
+                Voir ma demande restaurant
+              </Link>
+            </div>
+          </div>
+        ) : alreadyApplied ? (
           <div className="bg-white rounded-3xl p-8 sm:p-12 border border-[#0B1020]/8 text-center max-w-2xl mx-auto space-y-4 shadow-2xs">
             <div
               className={`w-16 h-16 rounded-3xl mx-auto flex items-center justify-center ${

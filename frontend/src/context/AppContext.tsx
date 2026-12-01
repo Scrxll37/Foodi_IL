@@ -6,9 +6,11 @@ import {
   setSessionCookie,
   getSessionCookie,
   clearSessionCookie,
+  clearAuthToken,
   preloadBrandAssets,
   fetchNotifications,
   markNotificationAsRead,
+  apiGetProfile,
   apiUpdateProfile,
 } from "../services/api";
 
@@ -88,7 +90,6 @@ const defaultAddr: UserAddress = {
   isDefault: true,
 };
 
-// One-time cleanup of any legacy localStorage keys outside session, cart, and favorites
 function purgeNonEssentialStorage() {
   if (typeof window === "undefined") return;
   const ALLOWED_KEYS = new Set([
@@ -163,7 +164,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   });
 
-  // Kept in React state only (fetched from MySQL, never persisted to localStorage)
   const [address, setAddress] = useState<UserAddress>(defaultAddr);
   const [notifications, setNotifications] = useState<FoodiNotification[]>([]);
 
@@ -173,20 +173,46 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [conflictData, setConflictData] = useState<CartConflictData | null>(null);
 
   useEffect(() => {
+    let active = true;
     preloadBrandAssets();
     if (!user?.isLoggedIn) {
       setAddress(defaultAddr);
       return;
     }
-    fetchCustomerAddresses()
-      .then((addresses) => {
-        if (addresses && addresses.length > 0) {
-          const def = addresses.find((a) => a.isDefault) || addresses[0];
-          setAddress(def);
-        }
-      })
-      .catch(() => {});
-  }, [user?.id, user?.isLoggedIn]);
+
+    if (user.id) {
+      apiGetProfile(user.id)
+        .then((res) => {
+          if (!active || !res?.success || !res.user) return;
+          setUser((prev) => {
+            if (!prev.isLoggedIn) return prev;
+            const nextRole = res.user.role ?? prev.role;
+            const changed =
+              prev.role !== nextRole ||
+              prev.restaurantId !== res.user.restaurantId ||
+              prev.branchId !== res.user.branchId ||
+              prev.name !== res.user.name;
+            return changed ? { ...prev, ...res.user, isLoggedIn: true } : prev;
+          });
+        })
+        .catch(() => {});
+    }
+
+    if (!user.role || user.role === "client") {
+      fetchCustomerAddresses()
+        .then((addresses) => {
+          if (active && addresses && addresses.length > 0) {
+            const def = addresses.find((a) => a.isDefault) || addresses[0];
+            setAddress(def);
+          }
+        })
+        .catch(() => {});
+    }
+
+    return () => {
+      active = false;
+    };
+  }, [user?.id, user?.isLoggedIn, user?.role]);
 
   const refreshNotifications = async () => {
     if (!user?.isLoggedIn || !user?.id) {
@@ -472,6 +498,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     localStorage.removeItem("foodi_authenticated");
     localStorage.removeItem("foodi_user");
     localStorage.removeItem("foodi_cart");
+    clearAuthToken();
     clearSessionCookie();
     purgeNonEssentialStorage();
     sessionStorage.clear();

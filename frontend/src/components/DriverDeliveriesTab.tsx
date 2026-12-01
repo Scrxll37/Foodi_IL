@@ -10,14 +10,17 @@ import {
   FileText
 } from "lucide-react";
 import { DeliveryHistoryItem } from "../types";
+import {
+  downloadDriverOrderReceiptPdf,
+  downloadDriverStatementPdf,
+} from "../services/api";
+import { downloadBlobFile } from "../utils/formatters";
 
 interface DriverDeliveriesTabProps {
   deliveries: DeliveryHistoryItem[];
   courierFullName: string;
   driverUserId?: string | number | null;
 }
-
-const API_BASE = (import.meta as any).env?.VITE_API_URL || "/api";
 
 export const DriverDeliveriesTab: React.FC<DriverDeliveriesTabProps> = ({
   deliveries,
@@ -65,38 +68,7 @@ export const DriverDeliveriesTab: React.FC<DriverDeliveriesTabProps> = ({
   const selectedDelivery =
     deliveries.find((d) => d.id === selectedId) || filteredDeliveries[0] || deliveries[0];
 
-  const triggerBackendPdf = async (url: string, fallbackFilename: string) => {
-    try {
-      const response = await fetch(url, {
-        cache: "no-store",
-        headers: {
-          Accept: "application/pdf",
-        },
-      });
-
-      if (!response.ok) {
-        const errText = await response.text().catch(() => "");
-        console.error("PDF error:", response.status, errText);
-        alert(`Impossible de générer le PDF (Erreur ${response.status}).`);
-        return;
-      }
-
-      const blob = await response.blob();
-      const blobUrl = window.URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = blobUrl;
-      link.download = fallbackFilename;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      setTimeout(() => window.URL.revokeObjectURL(blobUrl), 1000);
-    } catch (err) {
-      console.error("PDF download failed:", err);
-      alert("Erreur réseau lors du téléchargement du PDF.");
-    }
-  };
-
-  const handleDownloadReceiptPdf = (item: DeliveryHistoryItem) => {
+  const handleDownloadReceiptPdf = async (item: DeliveryHistoryItem) => {
     const params = new URLSearchParams({
       courier_name: courierFullName,
       load_num: item.loadNum,
@@ -111,13 +83,16 @@ export const DriverDeliveriesTab: React.FC<DriverDeliveriesTabProps> = ({
       earned: String(item.earned),
     });
 
-    triggerBackendPdf(
-      `${API_BASE}/driver/orders/${encodeURIComponent(item.id)}/receipt-pdf?${params.toString()}`,
-      `Recu-Foodi-Course-${item.loadNum}.pdf`
-    );
+    try {
+      const blob = await downloadDriverOrderReceiptPdf(item.id, params);
+      downloadBlobFile(blob, `Recu-Foodi-Course-${item.loadNum}.pdf`);
+    } catch (err) {
+      console.error("PDF download failed:", err);
+      alert("Impossible de générer le PDF.");
+    }
   };
 
-  const handleDownloadStatementPdf = () => {
+  const handleDownloadStatementPdf = async () => {
     if (filteredDeliveries.length === 0) return;
     const params = new URLSearchParams({
       courier_name: courierFullName,
@@ -126,10 +101,13 @@ export const DriverDeliveriesTab: React.FC<DriverDeliveriesTabProps> = ({
     });
     if (driverUserId) params.set("user_id", String(driverUserId));
 
-    triggerBackendPdf(
-      `${API_BASE}/driver/statement-pdf?${params.toString()}`,
-      `Releve-Revenus-Foodi.pdf`
-    );
+    try {
+      const blob = await downloadDriverStatementPdf(params);
+      downloadBlobFile(blob, "Releve-Revenus-Foodi.pdf");
+    } catch (err) {
+      console.error("PDF download failed:", err);
+      alert("Impossible de générer le PDF.");
+    }
   };
 
   return (

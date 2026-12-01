@@ -10,16 +10,15 @@ import {
   LogOut,
   AlertTriangle
 } from "lucide-react";
-import { OrderRecord } from "../types";
-import { apiFetch } from "../services/api";
+import { OrderRecord, DeliveryHistoryItem } from "../types";
+import { apiFetch, getAuthToken } from "../services/api";
 import { LatLng } from "../utils/routing";
-import { EmailChangeModal } from "../components/EmailChangeModal";
-import { PhoneChangeModal } from "../components/PhoneChangeModal";
+import { AGADIR_DRIVER_CENTER } from "../utils/agadir";
+import { EmailChangeModal, PhoneChangeModal } from "../components/AccountSecurityModals";
 import { useApp } from "../context/AppContext";
 import { DriverMapStage } from "../components/DriverMapStage";
 import { DriverOffersModal } from "../components/DriverOffersModal";
-import {DriverDeliveriesTab} from "../components/DriverDeliveriesTab";
-import {DeliveryHistoryItem} from "../types";
+import { DriverDeliveriesTab } from "../components/DriverDeliveriesTab";
 
 import { DriverProfileTab } from "../components/DriverProfileTab";
 // @ts-ignore
@@ -45,7 +44,7 @@ type DriverOrder = OrderRecord & {
   created_at?: string | number | Date;
 };
 
-const AGADIR_DEFAULT_COORDS: LatLng = [30.4215, -9.5982];
+const AGADIR_DEFAULT_COORDS: LatLng = AGADIR_DRIVER_CENTER;
 const LS_ONLINE_KEY = "foodi_driver_is_online";
 const LS_ACTIVE_ORDER_KEY = "foodi_driver_active_order";
 const LS_DRIVER_STATE_KEY = "foodi_driver_state";
@@ -115,10 +114,7 @@ function resolveUserId(contextUser: any): string | number | null {
         if (parsed?.user?.id) return parsed.user.id;
       }
     }
-    const token =
-      localStorage.getItem("token") ||
-      localStorage.getItem("foodi_token") ||
-      localStorage.getItem("auth_token");
+    const token = getAuthToken();
     if (token && token.split(".").length === 3) {
       const payload = JSON.parse(atob(token.split(".")[1]));
       return payload?.id || payload?.userId || payload?.sub || null;

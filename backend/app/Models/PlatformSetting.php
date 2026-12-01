@@ -31,22 +31,4 @@ class PlatformSetting extends Model
             'default_commission_rate' => 'decimal:2',
         ];
     }
-
-    public static function current(): self
-    {
-        return static::query()->firstOrCreate(
-            ['id' => 1],
-            [
-                'price_per_km' => 4.00,
-                'min_delivery_fee' => 8.00,
-                'small_order_threshold' => 50.00,
-                'small_order_fee' => 5.00,
-                'default_commission_rate' => 15.00,
-                'service_status' => 'active',
-                'support_phone' => '+212 5 28 84 92 10',
-                'support_email' => 'supervision@foodi.ma',
-                'currency' => 'MAD',
-            ]
-        );
-    }
 }

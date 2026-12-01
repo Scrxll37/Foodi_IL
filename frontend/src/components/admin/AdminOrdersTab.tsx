@@ -1,24 +1,16 @@
 import React from "react";
-import { FileSpreadsheet, FileText, MapPin, ShoppingBag } from "lucide-react";
+import { FileSpreadsheet, FileText } from "lucide-react";
 
 interface AdminOrdersTabProps {
   ordersList: any[];
-  filteredOrders: any[];
-  statusFilter: string;
-  onStatusFilterChange: (status: string) => void;
   onExportCsv: () => void;
   onOpenReceipt: (order: any) => void;
-  onViewOrder: (orderId: string) => void;
 }
 
 export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
   ordersList,
-  filteredOrders,
-  statusFilter,
-  onStatusFilterChange,
   onExportCsv,
   onOpenReceipt,
-  onViewOrder,
 }) => {
   const renderStatusBadge = (status: string) => {
     const s = String(status || "").toLowerCase();
@@ -54,29 +46,10 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
 
   return (
     <div className="bg-white rounded-3xl p-5 sm:p-6 border border-[#0B1020]/8 space-y-4">
-      {/* Header Controls */}
       <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#0B1020]/8">
-        <div className="flex items-center gap-1.5 flex-wrap">
-          {[
-            { id: "all", label: `Toutes (${ordersList.length})` },
-            { id: "pending", label: "En cours" },
-            { id: "completed", label: "Livrées" },
-            { id: "cancelled", label: "Annulées" },
-          ].map((f) => (
-            <button
-              key={f.id}
-              type="button"
-              onClick={() => onStatusFilterChange(f.id)}
-              className={`px-3 py-1.5 rounded-xl text-xs font-black cursor-pointer transition-colors ${
-                statusFilter === f.id
-                  ? "bg-[#0B1020] text-white"
-                  : "bg-[#FAF8F5] text-[#3B4256] hover:bg-[#0B1020]/5"
-              }`}
-            >
-              {f.label}
-            </button>
-          ))}
-        </div>
+        <span className="text-xs font-black text-[#0B1020]">
+          Toutes les commandes ({ordersList.length})
+        </span>
 
         <button
           type="button"
@@ -88,10 +61,9 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
         </button>
       </div>
 
-      {/* Orders Table */}
-      {filteredOrders.length === 0 ? (
+      {ordersList.length === 0 ? (
         <div className="py-12 text-center text-xs text-[#7A8194] font-bold">
-          Aucune commande trouvée pour ces critères.
+          Aucune commande trouvée.
         </div>
       ) : (
         <div className="overflow-x-auto">
@@ -108,7 +80,7 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-[#0B1020]/6">
-              {filteredOrders.map((o) => (
+              {ordersList.map((o) => (
                 <tr key={o.id} className="hover:bg-[#FAF8F5]/80 transition-colors">
                   <td className="py-3 px-3">
                     <span className="font-mono font-black block text-[#0B1020]">#{o.id}</span>
@@ -122,23 +94,14 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
                   <td className="py-3 px-3 font-black text-[#0B1020]">{o.total} DH</td>
                   <td className="py-3 px-3">{renderStatusBadge(o.status)}</td>
                   <td className="py-3 px-3 text-right">
-                    <div className="inline-flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => onOpenReceipt(o)}
-                        className="px-2.5 py-1.5 rounded-xl bg-[#FFF3EA] hover:bg-[#FF5A00] hover:text-white text-[#FF5A00] text-[11px] font-black inline-flex items-center gap-1 cursor-pointer transition-colors"
-                      >
-                        <FileText className="w-3 h-3" />
-                        <span>Reçu</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onViewOrder(String(o.id))}
-                        className="px-2.5 py-1.5 rounded-xl bg-[#FAF8F5] hover:bg-[#0B1020] hover:text-white border border-[#0B1020]/10 text-[11px] font-black cursor-pointer transition-colors"
-                      >
-                        Carte & Détails
-                      </button>
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onOpenReceipt(o)}
+                      className="px-2.5 py-1.5 rounded-xl bg-[#FFF3EA] hover:bg-[#FF5A00] hover:text-white text-[#FF5A00] text-[11px] font-black inline-flex items-center gap-1 cursor-pointer transition-colors"
+                    >
+                      <FileText className="w-3 h-3" />
+                      <span>Reçu</span>
+                    </button>
                   </td>
                 </tr>
               ))}

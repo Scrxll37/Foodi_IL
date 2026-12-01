@@ -29,15 +29,13 @@ const getHomeForRole = (role?: UserRole): string => {
     case "driver":
       return "/driver";
     case "restaurant":
-      return "/restaurant-dashboard";
+      return "/restaurant";
     case "admin":
       return "/admin";
     default:
       return "/";
   }
 };
-
- 
 
 interface RoleRouteProps {
   children: React.ReactElement;
@@ -61,7 +59,6 @@ const RoleRoute: React.FC<RoleRouteProps> = ({
   const effectiveRole: UserRole = user.role ?? "client";
   const currentRole: UserRole | "guest" = user.isLoggedIn ? effectiveRole : "guest";
 
-  // Allow admin to preview a restaurant storefront via ?preview=1
   const isAdminPreview =
     user.isLoggedIn &&
     effectiveRole === "admin" &&
@@ -107,8 +104,6 @@ const CustomerOnlyOverlays: React.FC = () => {
   );
 };
 
-
-
 export const App: React.FC = () => {
   return (
     <AppProvider>
@@ -116,7 +111,6 @@ export const App: React.FC = () => {
         <ScrollToTop />
         <CustomerOnlyOverlays />
         <Routes>
-          {/* Storefront Landing: Guests & Clients only (Drivers/Managers/Admins redirect to their own dashboard) */}
           <Route
             path="/"
             element={
@@ -126,7 +120,6 @@ export const App: React.FC = () => {
             }
           />
 
-          {/* Auth Pages */}
           <Route
             path="/login"
             element={
@@ -146,7 +139,6 @@ export const App: React.FC = () => {
           <Route path="/reset-password" element={<ResetPasswordPage />} />
           <Route path="/password/reset" element={<ResetPasswordPage />} />
 
-          {/* Partner & Courier Application Pages: Clients only */}
           <Route
             path="/postuler-coursier"
             element={
@@ -180,7 +172,6 @@ export const App: React.FC = () => {
             }
           />
 
-          {/* Client Ordering, Browsing, Address & Tracking Pages */}
           <Route
             path="/restaurants"
             element={
@@ -238,7 +229,6 @@ export const App: React.FC = () => {
             }
           />
 
-          {/* Account Profile Page (All Authenticated Roles) */}
           <Route
             path="/dashboard"
             element={
@@ -248,7 +238,6 @@ export const App: React.FC = () => {
             }
           />
 
-          {/* Driver / Courier Exclusive Routes */}
           <Route
             path="/driver"
             element={
@@ -266,7 +255,6 @@ export const App: React.FC = () => {
             }
           />
 
-          {/* Restaurant Manager Exclusive Routes */}
           <Route
             path="/restaurant"
             element={
@@ -300,7 +288,6 @@ export const App: React.FC = () => {
             }
           />
 
-          {/* Admin Exclusive Routes */}
           <Route
             path="/admin"
             element={
@@ -342,7 +329,6 @@ export const App: React.FC = () => {
             }
           />
 
-          {/* Catch-all redirects each role to its own home */}
           <Route path="*" element={<RoleFallbackRedirect />} />
         </Routes>
       </BrowserRouter>

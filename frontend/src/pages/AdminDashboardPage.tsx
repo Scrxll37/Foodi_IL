@@ -1,13 +1,20 @@
 import React, { useState, useEffect, useMemo, useCallback } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
-  apiFetch,
+  createAdminRestaurantBranch,
+  downloadRestaurantStatisticsPdf,
+  fetchAdminDrivers,
+  fetchAdminUsers,
   fetchRestaurants,
   fetchOrders,
   fetchTarifs,
   fetchPendingApplications,
   apiUpdateApplicationStatus,
-  saveRestaurant
+  resetAdminUserPassword,
+  savePlatformTarifs,
+  saveRestaurant,
+  toggleAdminUserBan,
+  updateAdminDriver,
 } from "../services/api";
 import { useApp } from "../context/AppContext";
 import { OrderReceiptModal } from "../components/OrderReceiptModal";
@@ -16,24 +23,27 @@ import {
   AdminRestaurant,
   AdminTab,
   AdminUserAccount,
+  CreateBranchPayload,
+  DriverEditForm,
   PlatformPricingSettings,
-  RestaurantBranch
+  RestaurantBranch,
+  RestaurantEditForm,
 } from "../types/adminTypes";
 import { downloadCsvFile } from "../utils/adminCsvExport";
+import { downloadBlobFile, safeStr } from "../utils/formatters";
 import { AdminSidebar } from "../components/admin/AdminSidebar";
 import { AdminHeader } from "../components/admin/AdminHeader";
 import { AdminOverviewTab } from "../components/admin/AdminOverviewTab";
 import { AdminDemandesTab } from "../components/admin/AdminDemandesTab";
 import { AdminDriverDossier } from "../components/admin/AdminDriverDossier";
 import { AdminRestaurantDossier } from "../components/admin/AdminRestaurantDossier";
+import { AdminUserDossier } from "../components/admin/AdminUserDossier";
 import { AdminFleetAndPartnersTab } from "../components/admin/AdminFleetAndPartnersTab";
 import { AdminOrdersTab } from "../components/admin/AdminOrdersTab";
 import { AdminOrderDetail } from "../components/admin/AdminOrderDetail";
 import { AdminUsersTab } from "../components/admin/AdminUsersTab";
 import { AdminPricingAndSettingsTab } from "../components/admin/AdminPricingAndSettingsTab";
 import {
-  AddDriverModal,
-  AddRestaurantModal,
   BanConfirmModal,
   ImageLightboxModal,
   ResetPasswordModal
@@ -52,112 +62,118 @@ const DEFAULT_PRICING: PlatformPricingSettings = {
 
 function mapCourierRecord(c: any, idx: number): AdminCourier {
   return {
-    id: String(c.id || `DRV-${idx + 1}`),
-    userId: c.userId ? String(c.userId) : (c.user_id ? String(c.user_id) : undefined),
-    fullName: c.fullName || c.full_name || c.name || "Coursier Foodi",
-    phone: c.phone || c.phone_number || "",
-    email: c.email || "",
-    cin: c.cin || c.cin_number || "",
-    lat: typeof c.lat === "number" ? c.lat : Number(c.lat) || 30.415 + (idx * 0.003),
-    lng: typeof c.lng === "number" ? c.lng : Number(c.lng) || -9.58 + (idx * 0.003),
-    isOnline: Boolean(c.isOnline ?? c.is_online),
-    vehicleType: c.vehicleType || c.vehicle_type || "motorcycle",
-    vehicleBrand: c.vehicleBrand || c.vehicle_brand || "Yamaha",
-    vehicleModel: c.vehicleModel || c.vehicle_model || "",
-    vehiclePlate: c.vehiclePlate || c.license_plate || "",
-    licenseNumber: c.licenseNumber || c.license_number || "",
+    id: safeStr(c?.id, `DRV-${idx + 1}`),
+    userId: c?.userId ? String(c.userId) : c?.user_id ? String(c.user_id) : undefined,
+    fullName: safeStr(c?.fullName || c?.full_name || c?.name, "Coursier Foodi"),
+    phone: safeStr(c?.phone || c?.phone_number, ""),
+    email: safeStr(c?.email, ""),
+    cin: safeStr(c?.cin || c?.cin_number, ""),
+    lat: typeof c?.lat === "number" ? c.lat : Number(c?.lat) || 30.415 + idx * 0.003,
+    lng: typeof c?.lng === "number" ? c.lng : Number(c?.lng) || -9.58 + idx * 0.003,
+    isOnline: Boolean(c?.isOnline ?? c?.is_online),
+    vehicleType: c?.vehicleType || c?.vehicle_type || "motorcycle",
+    vehicleBrand: safeStr(c?.vehicleBrand || c?.vehicle_brand, "Yamaha"),
+    vehicleModel: safeStr(c?.vehicleModel || c?.vehicle_model, ""),
+    vehiclePlate: safeStr(c?.vehiclePlate || c?.license_plate, ""),
+    licenseNumber: safeStr(c?.licenseNumber || c?.license_number, ""),
     status:
-      c.status === "approved" || c.approval_status === "approved"
+      c?.status === "approved" || c?.approval_status === "approved"
         ? "active"
-        : c.status || c.approval_status || "pending",
-    appliedDate: c.appliedDate || c.created_at || new Date().toLocaleDateString("fr-FR"),
-    rating: typeof c.rating === "number" ? c.rating : Number(c.rating) || 5.0,
+        : c?.status || c?.approval_status || "pending",
+    appliedDate: safeStr(c?.appliedDate || c?.created_at || c?.createdAt, ""),
+    rating: typeof c?.rating === "number" ? c.rating : Number(c?.rating) || 5.0,
     totalDeliveries:
-      typeof c.totalDeliveries === "number"
+      typeof c?.totalDeliveries === "number"
         ? c.totalDeliveries
-        : Number(c.total_deliveries) || 0,
+        : Number(c?.total_deliveries) || 0,
     assignedOrdersCount:
-      typeof c.assignedOrdersCount === "number"
+      typeof c?.assignedOrdersCount === "number"
         ? c.assignedOrdersCount
-        : Number(c.totalDeliveries ?? c.total_deliveries) || 0,
-    photoUrl: c.photoUrl || c.avatar_path || "/images/ui/driver-reference.jpg",
+        : Number(c?.totalDeliveries ?? c?.total_deliveries) || 0,
+    photoUrl: safeStr(c?.photoUrl || c?.avatar_path, "/images/ui/driver-reference.jpg"),
     documents: {
-  cinPhotoUrl: c.documents?.cinPhotoUrl || "",
-  cinBackUrl: c.documents?.cinBackUrl || "",
-  licensePhotoUrl: c.documents?.licensePhotoUrl || "",
-  registrationCardUrl: c.documents?.registrationCardUrl || "",
-  insuranceUrl: c.documents?.insuranceUrl || "",
-vehiclePhotoUrl: c.documents?.vehiclePhotoUrl || "",
-},
-    reviews: Array.isArray(c.reviews) ? c.reviews : []
+      cinPhotoUrl: safeStr(c?.documents?.cinPhotoUrl, ""),
+      cinBackUrl: safeStr(c?.documents?.cinBackUrl, ""),
+      licensePhotoUrl: safeStr(c?.documents?.licensePhotoUrl, ""),
+      registrationCardUrl: safeStr(c?.documents?.registrationCardUrl, ""),
+      insuranceUrl: safeStr(c?.documents?.insuranceUrl, ""),
+      vehiclePhotoUrl: safeStr(c?.documents?.vehiclePhotoUrl, "")
+    },
+    reviews: Array.isArray(c?.reviews) ? c.reviews : []
   };
 }
 
 function mapRestaurantRecord(r: any, idx: number): AdminRestaurant {
   const branches: RestaurantBranch[] =
-    Array.isArray(r.branches) && r.branches.length > 0
+    Array.isArray(r?.branches) && r.branches.length > 0
       ? r.branches.map((b: any, bIdx: number) => ({
-          id: String(b.id || `b_${bIdx}`),
-          name: b.name || r.name,
-          neighborhood: b.neighborhood || r.neighborhood || "Agadir",
-          address: b.address || r.address || "Agadir, Maroc",
-          lat: Number(b.lat) || 30.415,
-          lng: Number(b.lng) || -9.562,
-          phone: b.phone || r.phone || ""
+          id: safeStr(b?.id, `b_${bIdx}`),
+          name: safeStr(b?.name || r?.name, "Point de vente"),
+          neighborhood: safeStr(b?.neighborhood || r?.neighborhood, "Agadir"),
+          address: safeStr(b?.address || r?.address, "Agadir, Maroc"),
+          lat: Number(b?.lat) || 30.415,
+          lng: Number(b?.lng) || -9.562,
+          phone: safeStr(b?.phone || r?.phone, "")
         }))
       : [
           {
-            id: `${r.id}_b1`,
-            name: `${r.name} (${r.neighborhood || "Agadir"})`,
-            neighborhood: r.neighborhood || "Agadir",
-            address: r.address || "Agadir, Maroc",
-            lat: Number(r.lat) || 30.415,
-            lng: Number(r.lng) || -9.562,
-            phone: r.phone || r.phone_number || ""
+            id: `${safeStr(r?.id, `REST-${idx + 1}`)}_b1`,
+            name: `${safeStr(r?.name, "Restaurant")} (${safeStr(r?.neighborhood, "Agadir")})`,
+            neighborhood: safeStr(r?.neighborhood, "Agadir"),
+            address: safeStr(r?.address, "Agadir, Maroc"),
+            lat: Number(r?.lat) || 30.415,
+            lng: Number(r?.lng) || -9.562,
+            phone: safeStr(r?.phone || r?.phone_number, "")
           }
         ];
 
   return {
-    id: String(r.id || `REST-${idx + 1}`),
-    slug: r.slug,
-    name: r.name || "Restaurant Partenaire",
-    managerName: r.managerName || r.manager_name || "Gérant Partenaire",
-    managerCin: r.managerCin || r.manager_cin || "",
-    managerPhone: r.managerPhone || r.manager_phone || r.phone || r.phone_number || "",
-    phone: r.phone || r.phone_number || "",
-    email: r.email || r.managerEmail || `${r.slug || "contact"}@foodi.ma`,
-    cuisine: r.cuisine || "Restauration",
-    description: r.description || "",
-    city: r.city || "Agadir",
-    neighborhood: r.neighborhood || "Agadir",
-    address: r.address || "Agadir, Maroc",
-    lat: Number(r.lat ?? r.latitude) || 30.4278,
-    lng: Number(r.lng ?? r.longitude) || -9.5981,
-    rcNumber: r.rcNumber || r.rc_number || "",
-    iceNumber: r.iceNumber || r.ice_number || "",
-    patenteNumber: r.patenteNumber || r.patente_number || "",
-    ibanRib: r.ibanRib || r.iban_rib || "",
-    openingHours: r.openingHours || r.opening_hours || "11:00 - 23:00",
+    id: safeStr(r?.id, `REST-${idx + 1}`),
+    slug: r?.slug,
+    name: safeStr(r?.name, "Restaurant Partenaire"),
+    managerName: safeStr(r?.managerName || r?.manager_name, "Gérant Partenaire"),
+    managerCin: safeStr(r?.managerCin || r?.manager_cin, ""),
+    managerPhone: safeStr(
+      r?.managerPhone || r?.manager_phone || r?.phone || r?.phone_number,
+      ""
+    ),
+    phone: safeStr(r?.phone || r?.phone_number, ""),
+    email: safeStr(
+      r?.email || r?.managerEmail,
+      `${safeStr(r?.slug, "contact")}@foodi.ma`
+    ),
+    cuisine: safeStr(r?.cuisine, "Restauration"),
+    description: safeStr(r?.description, ""),
+    city: safeStr(r?.city, "Agadir"),
+    neighborhood: safeStr(r?.neighborhood, "Agadir"),
+    address: safeStr(r?.address, "Agadir, Maroc"),
+    lat: Number(r?.lat ?? r?.latitude) || 30.4278,
+    lng: Number(r?.lng ?? r?.longitude) || -9.5981,
+    rcNumber: safeStr(r?.rcNumber || r?.rc_number, ""),
+    iceNumber: safeStr(r?.iceNumber || r?.ice_number, ""),
+    patenteNumber: safeStr(r?.patenteNumber || r?.patente_number, ""),
+    ibanRib: safeStr(r?.ibanRib || r?.iban_rib, ""),
+    openingHours: safeStr(r?.openingHours || r?.opening_hours, "11:00 - 23:00"),
     branchesCount: branches.length,
-    commissionRate: Number(r.commissionRate ?? r.commission_percentage ?? 15),
+    commissionRate: Number(r?.commissionRate ?? r?.commission_percentage ?? 15),
     deliveryPricingMode:
-      r.deliveryPricingMode === "fixed" || r.delivery_pricing_mode === "fixed"
+      r?.deliveryPricingMode === "fixed" || r?.delivery_pricing_mode === "fixed"
         ? "fixed"
         : "km",
     customDeliveryFee: Number(
-      r.customDeliveryFee ?? r.base_delivery_fee ?? r.deliveryFee ?? 12
+      r?.customDeliveryFee ?? r?.base_delivery_fee ?? r?.deliveryFee ?? 12
     ),
     status:
-      r.status === "approved" || r.approval_status === "approved"
+      r?.status === "approved" || r?.approval_status === "approved"
         ? "active"
-        : r.status || r.approval_status || "active",
-    appliedDate: r.appliedDate || r.created_at || new Date().toLocaleDateString("fr-FR"),
-    logo: r.logo || r.logo_path || "/images/restaurants/crusti.jpg",
-    cover: r.cover || r.cover_image_path || r.cover_path || "",
-    menuPath: r.menuPath || r.menu_path || null,
-    rating: Number(r.rating ?? r.rating_cache ?? 5.0),
-    totalOrders: Number(r.totalOrders ?? 0),
-    avgPrepMinutes: Number(r.avgPrepMinutes ?? r.estimated_prep_time_minutes ?? 20),
+        : r?.status || r?.approval_status || "active",
+    appliedDate: safeStr(r?.appliedDate || r?.created_at || r?.createdAt, ""),
+    logo: safeStr(r?.logo || r?.logo_path, "/images/restaurants/crusti.jpg"),
+    cover: safeStr(r?.cover || r?.cover_image_path || r?.cover_path, ""),
+    menuPath: r?.menuPath || r?.menu_path || null,
+    rating: Number(r?.rating ?? r?.rating_cache ?? 5.0),
+    totalOrders: Number(r?.totalOrders ?? 0),
+    avgPrepMinutes: Number(r?.avgPrepMinutes ?? r?.estimated_prep_time_minutes ?? 20),
     branches
   };
 }
@@ -165,9 +181,8 @@ function mapRestaurantRecord(r: any, idx: number): AdminRestaurant {
 export const AdminDashboardPage: React.FC = () => {
   const navigate = useNavigate();
   const routeParams = useParams<{ id?: string }>();
-  const { user, logout } = useApp() as any;
+  const { logout } = useApp() as any;
 
-  // Active navigation tab
   const [activeTab, setActiveTab] = useState<AdminTab>("vue");
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>("");
@@ -176,14 +191,13 @@ export const AdminDashboardPage: React.FC = () => {
   const [savingAction, setSavingAction] = useState<boolean>(false);
   const [exportingPdf, setExportingPdf] = useState<boolean>(false);
 
-  // Active dossier & order viewing state
   const [viewingDriverDossierId, setViewingDriverDossierId] = useState<string | null>(null);
   const [viewingRestauDossierId, setViewingRestauDossierId] = useState<string | null>(null);
+  const [viewingUserDossierId, setViewingUserDossierId] = useState<string | null>(null);
   const [viewingOrderId, setViewingOrderId] = useState<string | null>(routeParams.id || null);
   const [receiptOrder, setReceiptOrder] = useState<any | null>(null);
   const [zoomImage, setZoomImage] = useState<{ title: string; url: string } | null>(null);
 
-  // Core entities state
   const [couriers, setCouriers] = useState<AdminCourier[]>([]);
   const [restaurants, setRestaurants] = useState<AdminRestaurant[]>([]);
   const [ordersList, setOrdersList] = useState<any[]>([]);
@@ -192,81 +206,12 @@ export const AdminDashboardPage: React.FC = () => {
   const [pricingSettings, setPricingSettings] =
     useState<PlatformPricingSettings>(DEFAULT_PRICING);
 
-  // Modal triggers
-  const [showAddDriverModal, setShowAddDriverModal] = useState<boolean>(false);
-  const [showAddRestauModal, setShowAddRestauModal] = useState<boolean>(false);
   const [resetPasswordUser, setResetPasswordUser] = useState<AdminUserAccount | null>(null);
   const [banModalUser, setBanModalUser] = useState<AdminUserAccount | null>(null);
   const [modalActionLoading, setModalActionLoading] = useState<boolean>(false);
 
-  // Edit forms
-  const [driverEditForm, setDriverEditForm] = useState<{
-    fullName: string;
-    phone: string;
-    email: string;
-    cin: string;
-    vehicleType: "motorcycle" | "car" | "bicycle";
-    vehicleBrand: string;
-    vehicleModel: string;
-    vehiclePlate: string;
-    licenseNumber: string;
-    status: "pending" | "active" | "suspended" | "rejected";
-    isOnline: boolean;
-  } | null>(null);
-
-  const [restauEditForm, setRestauEditForm] = useState<{
-    name: string;
-    managerName: string;
-    managerCin?: string;
-    managerPhone?: string;
-    phone: string;
-    email: string;
-    cuisine?: string;
-    description?: string;
-    neighborhood?: string;
-    city?: string;
-    address?: string;
-    lat?: number;
-    lng?: number;
-    rcNumber: string;
-    iceNumber: string;
-    patenteNumber?: string;
-    ibanRib?: string;
-    openingHours?: string;
-    commissionRate: number;
-    deliveryPricingMode: "km" | "fixed";
-    customDeliveryFee: number;
-    avgPrepMinutes?: number;
-    status: "pending" | "active" | "suspended" | "rejected";
-  } | null>(null);
-
-  const [newDriverForm, setNewDriverForm] = useState({
-    fullName: "",
-    phone: "",
-    email: "",
-    cin: "",
-    vehicleType: "motorcycle",
-    vehicleBrand: "",
-    vehicleModel: "",
-    vehiclePlate: "",
-    licenseNumber: ""
-  });
-
-  const [newRestauForm, setNewRestauForm] = useState({
-    name: "",
-    managerName: "",
-    phone: "",
-    email: "",
-    cuisine: "",
-    neighborhood: "",
-    address: "",
-    rcNumber: "",
-    iceNumber: "",
-    commissionRate: 15,
-    deliveryPricingMode: "km" as "km" | "fixed",
-    customDeliveryFee: 12,
-    avgPrepMinutes: 20
-  });
+  const [driverEditForm, setDriverEditForm] = useState<DriverEditForm | null>(null);
+  const [restauEditForm, setRestauEditForm] = useState<RestaurantEditForm | null>(null);
 
   const [toastMessage, setToastMessage] = useState<{
     text: string;
@@ -278,7 +223,6 @@ export const AdminDashboardPage: React.FC = () => {
     setTimeout(() => setToastMessage(null), 3500);
   }, []);
 
-  // Synchronize route order parameter if route changes
   useEffect(() => {
     if (routeParams.id) {
       setViewingOrderId(routeParams.id);
@@ -286,118 +230,158 @@ export const AdminDashboardPage: React.FC = () => {
     }
   }, [routeParams.id]);
 
-  // Load all platform data
   const loadAllAdminData = useCallback(async (silent = false) => {
-    if (!silent) setRefreshing(true);
+    if (!silent) {
+      setRefreshing(true);
+      setUsersLoading(true);
+    }
+
+    const safeCall = async <T,>(fn: () => Promise<T>, fallback: T): Promise<T> => {
+      try {
+        return await fn();
+      } catch {
+        return fallback;
+      }
+    };
+
     try {
       const [restList, pendingRes, allDriversRes, ordersRes, tarifsRes, usersRes] =
         await Promise.all([
-          fetchRestaurants({ forceRefresh: true }).catch(() => []),
-          fetchPendingApplications().catch(() => null),
-          apiFetch("/admin/drivers").catch(() => null),
-          fetchOrders().catch(() => []),
-          fetchTarifs().catch(() => null),
-          apiFetch<any>("/admin/users").catch(() => null)
+          safeCall(() => fetchRestaurants({ forceRefresh: true }), []),
+          safeCall(() => fetchPendingApplications(), null),
+          safeCall(() => fetchAdminDrivers(), null),
+          safeCall(() => fetchOrders(), []),
+          safeCall(() => fetchTarifs(), null),
+          safeCall(() => fetchAdminUsers(), null)
         ]);
 
-      // 1. Process Restaurants
-      if (Array.isArray(restList) && restList.length > 0) {
+      const hasMainRestaurants = Array.isArray(restList) && restList.length > 0;
+      const hasPendingRestaurants =
+        Array.isArray(pendingRes?.pendingRestaurants) &&
+        pendingRes.pendingRestaurants.length > 0;
+
+      if (hasMainRestaurants || hasPendingRestaurants) {
         setRestaurants((prev) => {
           const map = new Map(prev.map((r) => [String(r.id), r]));
-          restList.forEach((r: any, idx: number) => {
-            const mapped = mapRestaurantRecord(r, idx);
-            map.set(String(mapped.id), mapped);
-          });
-          if (pendingRes?.pendingRestaurants && Array.isArray(pendingRes.pendingRestaurants)) {
+          if (hasMainRestaurants) {
+            restList.forEach((r: any, idx: number) => {
+              const existing = map.get(String(r?.id));
+              const mapped = mapRestaurantRecord(r, idx);
+              map.set(String(mapped.id), {
+                ...mapped,
+                appliedDate: mapped.appliedDate || existing?.appliedDate || ""
+              });
+            });
+          }
+          if (hasPendingRestaurants) {
             pendingRes.pendingRestaurants.forEach((r: any, idx: number) => {
-              const mapped = mapRestaurantRecord(
-                { ...r, status: r.status || "pending" },
-                idx
-              );
-              map.set(String(mapped.id), mapped);
+              const existing = map.get(String(r?.id));
+              const mapped = mapRestaurantRecord({ ...r, status: r?.status || "pending" }, idx);
+              map.set(String(mapped.id), {
+                ...mapped,
+                appliedDate: mapped.appliedDate || existing?.appliedDate || ""
+              });
             });
           }
           return Array.from(map.values());
         });
-      } else if (pendingRes?.pendingRestaurants && Array.isArray(pendingRes.pendingRestaurants)) {
-        setRestaurants((prev) => {
-          const map = new Map(prev.map((r) => [String(r.id), r]));
-          pendingRes.pendingRestaurants.forEach((r: any, idx: number) => {
-            const mapped = mapRestaurantRecord(
-              { ...r, status: r.status || "pending" },
-              idx
+      }
+
+      const driverArray = Array.isArray(allDriversRes)
+        ? allDriversRes
+        : Array.isArray(allDriversRes?.drivers)
+        ? allDriversRes.drivers
+        : [];
+      const hasPendingDrivers =
+        Array.isArray(pendingRes?.pendingDrivers) && pendingRes.pendingDrivers.length > 0;
+
+      if (driverArray.length > 0 || hasPendingDrivers) {
+        setCouriers((prev) => {
+          const map = new Map(prev.map((c) => [String(c.id), c]));
+          const mergeCourier = (raw: any, idx: number) => {
+            const mapped = mapCourierRecord(raw, idx);
+            const existing = map.get(String(mapped.id));
+            map.set(String(mapped.id), {
+              ...mapped,
+              userId: mapped.userId || existing?.userId,
+              appliedDate: mapped.appliedDate || existing?.appliedDate || "",
+              photoUrl: mapped.photoUrl || existing?.photoUrl || "/images/ui/driver-reference.jpg",
+              documents: {
+                cinPhotoUrl: mapped.documents?.cinPhotoUrl || existing?.documents?.cinPhotoUrl || "",
+                cinBackUrl: mapped.documents?.cinBackUrl || existing?.documents?.cinBackUrl || "",
+                licensePhotoUrl:
+                  mapped.documents?.licensePhotoUrl || existing?.documents?.licensePhotoUrl || "",
+                registrationCardUrl:
+                  mapped.documents?.registrationCardUrl ||
+                  existing?.documents?.registrationCardUrl ||
+                  "",
+                insuranceUrl:
+                  mapped.documents?.insuranceUrl || existing?.documents?.insuranceUrl || "",
+                vehiclePhotoUrl:
+                  mapped.documents?.vehiclePhotoUrl || existing?.documents?.vehiclePhotoUrl || ""
+              }
+            });
+          };
+
+          driverArray.forEach((d: any, idx: number) => mergeCourier(d, idx));
+          if (hasPendingDrivers) {
+            pendingRes.pendingDrivers.forEach((d: any, idx: number) =>
+              mergeCourier({ ...d, status: d?.status || "pending" }, idx)
             );
-            map.set(String(mapped.id), mapped);
-          });
+          }
           return Array.from(map.values());
         });
       }
 
-      // 2. Process Couriers
-      setCouriers((prev) => {
-        const map = new Map(prev.map((c) => [String(c.id), c]));
-        const driverArray = Array.isArray(allDriversRes)
-          ? allDriversRes
-          : Array.isArray((allDriversRes as any)?.drivers)
-          ? (allDriversRes as any).drivers
-          : [];
-
-        if (driverArray.length > 0) {
-          driverArray.forEach((d: any, idx: number) => {
-            const mapped = mapCourierRecord(d, idx);
-            map.set(String(mapped.id), mapped);
-          });
-        }
-        if (pendingRes?.pendingDrivers && Array.isArray(pendingRes.pendingDrivers)) {
-          pendingRes.pendingDrivers.forEach((d: any, idx: number) => {
-            const mapped = mapCourierRecord({ ...d, status: d.status || "pending" }, idx);
-            map.set(String(mapped.id), mapped);
-          });
-        }
-        return Array.from(map.values());
-      });
-
-      // 3. Process Orders
       if (Array.isArray(ordersRes) && ordersRes.length > 0) {
         setOrdersList(ordersRes);
       }
 
-      // 4. Process Tarifs
-      if (tarifsRes) {
+      if (tarifsRes && typeof tarifsRes === "object") {
         setPricingSettings((prev) => ({
           ...prev,
-          pricePerKm: (tarifsRes as any).pricePerKm ?? (tarifsRes as any).price_per_km ?? prev.pricePerKm,
-          minDeliveryFee: (tarifsRes as any).minDeliveryFee ?? (tarifsRes as any).min_delivery_fee ?? prev.minDeliveryFee,
+          pricePerKm:
+            (tarifsRes as any).pricePerKm ?? (tarifsRes as any).price_per_km ?? prev.pricePerKm,
+          minDeliveryFee:
+            (tarifsRes as any).minDeliveryFee ??
+            (tarifsRes as any).min_delivery_fee ??
+            prev.minDeliveryFee,
           smallOrderThreshold:
-            (tarifsRes as any).smallOrderThreshold ?? (tarifsRes as any).small_order_threshold ?? prev.smallOrderThreshold,
-          smallOrderFee: (tarifsRes as any).smallOrderFee ?? (tarifsRes as any).small_order_fee ?? prev.smallOrderFee,
+            (tarifsRes as any).smallOrderThreshold ??
+            (tarifsRes as any).small_order_threshold ??
+            prev.smallOrderThreshold,
+          smallOrderFee:
+            (tarifsRes as any).smallOrderFee ??
+            (tarifsRes as any).small_order_fee ??
+            prev.smallOrderFee,
           defaultCommissionRate:
-            (tarifsRes as any).defaultCommissionRate ?? (tarifsRes as any).default_commission_rate ?? prev.defaultCommissionRate
+            (tarifsRes as any).defaultCommissionRate ??
+            (tarifsRes as any).default_commission_rate ??
+            prev.defaultCommissionRate
         }));
       }
 
-      // 5. Process Users
-      if (usersRes?.success && Array.isArray(usersRes.users)) {
+      if (Array.isArray(usersRes?.users)) {
         setUsersList(usersRes.users);
+      } else if (Array.isArray(usersRes?.data)) {
+        setUsersList(usersRes.data);
       } else if (Array.isArray(usersRes)) {
         setUsersList(usersRes);
       }
-    } catch (err) {
-      console.warn("Erreur chargement données supervision admin:", err);
-      if (!silent) showToast("Impossible de synchroniser avec le serveur", "error");
     } finally {
-      if (!silent) setRefreshing(false);
+      if (!silent) {
+        setRefreshing(false);
+        setUsersLoading(false);
+      }
     }
-  }, [showToast]);
+  }, []);
 
-  // Initial load and periodic polling
   useEffect(() => {
     loadAllAdminData();
     const interval = setInterval(() => loadAllAdminData(true), 15000);
     return () => clearInterval(interval);
   }, [loadAllAdminData]);
 
-  // Computed metrics
   const pendingCouriers = useMemo(
     () => couriers.filter((c) => c.status === "pending"),
     [couriers]
@@ -416,43 +400,42 @@ export const AdminDashboardPage: React.FC = () => {
   const validOrders = useMemo(
     () =>
       ordersList.filter((o) => {
-        const raw = String(o.rawStatus ?? o.status ?? "").toLowerCase();
+        const raw = safeStr(o?.rawStatus ?? o?.status).toLowerCase();
         return raw !== "cancelled" && raw !== "rejected";
       }),
     [ordersList]
   );
 
   const totalRevenue = useMemo(
-    () => validOrders.reduce((sum, o) => sum + (Number(o.total) || 0), 0),
+    () => validOrders.reduce((sum, o) => sum + (Number(o?.total) || 0), 0),
     [validOrders]
   );
 
   const totalFoodiCommission = useMemo(() => {
     return validOrders.reduce((acc, o) => {
       const subtotal =
-        Number(o.subtotal) ||
-        Math.max(0, (Number(o.total) || 0) - (Number(o.deliveryFee) || 0));
+        Number(o?.subtotal) ||
+        Math.max(0, (Number(o?.total) || 0) - (Number(o?.deliveryFee) || 0));
       const rest = restaurants.find(
         (r) =>
-          String(r.id) === String(o.restaurantId) ||
-          r.name.toLowerCase() === String(o.restaurantName || "").toLowerCase()
+          String(r.id) === String(o?.restaurantId) ||
+          safeStr(r.name).toLowerCase() === safeStr(o?.restaurantName).toLowerCase()
       );
       const rate = rest?.commissionRate ?? pricingSettings.defaultCommissionRate;
       return acc + (subtotal * rate) / 100;
     }, 0);
   }, [validOrders, restaurants, pricingSettings.defaultCommissionRate]);
 
-  // Filtering couriers, restaurants, orders
   const filteredCouriers = useMemo(() => {
     return couriers.filter((c) => {
       if (statusFilter !== "all" && c.status !== statusFilter) return false;
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
         return (
-          c.fullName.toLowerCase().includes(q) ||
-          c.phone.toLowerCase().includes(q) ||
-          c.cin.toLowerCase().includes(q) ||
-          c.vehiclePlate.toLowerCase().includes(q)
+          safeStr(c.fullName).toLowerCase().includes(q) ||
+          safeStr(c.phone).toLowerCase().includes(q) ||
+          safeStr(c.cin).toLowerCase().includes(q) ||
+          safeStr(c.vehiclePlate).toLowerCase().includes(q)
         );
       }
       return true;
@@ -465,12 +448,12 @@ export const AdminDashboardPage: React.FC = () => {
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
         return (
-          r.name.toLowerCase().includes(q) ||
-          r.managerName.toLowerCase().includes(q) ||
-          r.neighborhood.toLowerCase().includes(q) ||
-          r.cuisine.toLowerCase().includes(q) ||
-          r.rcNumber.toLowerCase().includes(q) ||
-          r.iceNumber.toLowerCase().includes(q)
+          safeStr(r.name).toLowerCase().includes(q) ||
+          safeStr(r.managerName).toLowerCase().includes(q) ||
+          safeStr(r.neighborhood).toLowerCase().includes(q) ||
+          safeStr(r.cuisine).toLowerCase().includes(q) ||
+          safeStr(r.rcNumber).toLowerCase().includes(q) ||
+          safeStr(r.iceNumber).toLowerCase().includes(q)
         );
       }
       return true;
@@ -479,7 +462,7 @@ export const AdminDashboardPage: React.FC = () => {
 
   const filteredOrders = useMemo(() => {
     return ordersList.filter((o) => {
-      const raw = String(o.rawStatus ?? o.status ?? "").toLowerCase();
+      const raw = safeStr(o?.rawStatus ?? o?.status).toLowerCase();
       if (statusFilter === "completed" && !raw.includes("livré") && raw !== "delivered")
         return false;
       if (
@@ -496,17 +479,16 @@ export const AdminDashboardPage: React.FC = () => {
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
         return (
-          String(o.id).toLowerCase().includes(q) ||
-          String(o.restaurantName || "").toLowerCase().includes(q) ||
-          String(o.customerName || "").toLowerCase().includes(q) ||
-          String(o.courierName || "").toLowerCase().includes(q)
+          safeStr(o?.id).toLowerCase().includes(q) ||
+          safeStr(o?.restaurantName).toLowerCase().includes(q) ||
+          safeStr(o?.customerName).toLowerCase().includes(q) ||
+          safeStr(o?.courierName).toLowerCase().includes(q)
         );
       }
       return true;
     });
   }, [ordersList, statusFilter, searchQuery]);
 
-  // Active Dossiers
   const activeDriverDossier = useMemo(() => {
     if (!viewingDriverDossierId) return null;
     return (
@@ -525,16 +507,24 @@ export const AdminDashboardPage: React.FC = () => {
     );
   }, [restaurants, viewingRestauDossierId]);
 
+  const activeUserDossier = useMemo(() => {
+    if (!viewingUserDossierId) return null;
+    return (
+      usersList.find(
+        (u) => String(u.id).toLowerCase() === String(viewingUserDossierId).toLowerCase()
+      ) || null
+    );
+  }, [usersList, viewingUserDossierId]);
+
   const activeOrderDetails = useMemo(() => {
     if (!viewingOrderId) return null;
     return (
       ordersList.find(
-        (o) => String(o.id).toLowerCase() === String(viewingOrderId).toLowerCase()
+        (o) => safeStr(o?.id).toLowerCase() === String(viewingOrderId).toLowerCase()
       ) || null
     );
   }, [ordersList, viewingOrderId]);
 
-  // Sync Edit Forms when active dossier changes
   useEffect(() => {
     if (activeDriverDossier) {
       setDriverEditForm({
@@ -587,7 +577,6 @@ export const AdminDashboardPage: React.FC = () => {
     }
   }, [activeRestauDossier]);
 
-  // Handlers for status updates
   const handleUpdateCourierStatus = async (
     id: string,
     status: "active" | "suspended" | "rejected"
@@ -599,11 +588,7 @@ export const AdminDashboardPage: React.FC = () => {
         String(c.id).toLowerCase() === String(id).toLowerCase() ? { ...c, status } : c
       )
     );
-    try {
-      await apiUpdateApplicationStatus("driver", id, status).catch(() => null);
-    } catch {
-      // Keep optimistic
-    }
+    await apiUpdateApplicationStatus("driver", id, status).catch(() => null);
     showToast(`Coursier ${label} avec succès`);
   };
 
@@ -618,11 +603,7 @@ export const AdminDashboardPage: React.FC = () => {
         String(r.id).toLowerCase() === String(id).toLowerCase() ? { ...r, status } : r
       )
     );
-    try {
-      await apiUpdateApplicationStatus("restaurant", id, status).catch(() => null);
-    } catch {
-      // Keep optimistic
-    }
+    await apiUpdateApplicationStatus("restaurant", id, status).catch(() => null);
     showToast(`Restaurant ${label} avec succès`);
   };
 
@@ -637,10 +618,7 @@ export const AdminDashboardPage: React.FC = () => {
       )
     );
     try {
-      await apiFetch(`/admin/drivers/${viewingDriverDossierId}`, {
-        method: "PUT",
-        body: JSON.stringify(driverEditForm)
-      }).catch(() => null);
+      await updateAdminDriver(viewingDriverDossierId, driverEditForm).catch(() => null);
 
       if (
         driverEditForm.status !== activeDriverDossier.status &&
@@ -691,19 +669,55 @@ export const AdminDashboardPage: React.FC = () => {
     showToast("Dossier restaurant mis à jour avec succès");
   };
 
+  const handleCreateBranch = async (rest: AdminRestaurant, payload: CreateBranchPayload) => {
+    const res = await createAdminRestaurantBranch(rest.id, payload);
+
+    const createdBranch: RestaurantBranch = {
+      id: safeStr(res?.branch?.id ?? res?.data?.id ?? res?.id, `b_${Date.now()}`),
+      name: safeStr(res?.branch?.name ?? res?.data?.name, payload.branchName),
+      neighborhood: safeStr(
+        res?.branch?.neighborhood ?? res?.data?.neighborhood,
+        payload.neighborhood
+      ),
+      address: safeStr(res?.branch?.address ?? res?.data?.address, payload.address),
+      lat: Number(res?.branch?.lat ?? res?.data?.lat ?? payload.lat),
+      lng: Number(res?.branch?.lng ?? res?.data?.lng ?? payload.lng),
+      phone: safeStr(res?.branch?.phone ?? res?.data?.phone, payload.phone)
+    };
+
+    setRestaurants((prev) =>
+      prev.map((r) => {
+        if (String(r.id) !== String(rest.id)) return r;
+        const nextBranches = [...(Array.isArray(r.branches) ? r.branches : []), createdBranch];
+        return {
+          ...r,
+          branches: nextBranches,
+          branchesCount: nextBranches.length
+        };
+      })
+    );
+
+    if (res?.user || res?.manager) {
+      const createdUser = res.user || res.manager;
+      setUsersList((prev) => {
+        if (prev.some((u) => String(u.id) === String(createdUser.id))) return prev;
+        return [createdUser, ...prev];
+      });
+    }
+
+    showToast(`Point de vente "${createdBranch.name}" créé avec succès`);
+  };
+
   const handleSavePricing = async (e: React.FormEvent) => {
     e.preventDefault();
     setSavingAction(true);
     try {
-      await apiFetch("/settings/tarifs", {
-        method: "POST",
-        body: JSON.stringify({
-          price_per_km: pricingSettings.pricePerKm,
-          min_delivery_fee: pricingSettings.minDeliveryFee,
-          small_order_threshold: pricingSettings.smallOrderThreshold,
-          small_order_fee: pricingSettings.smallOrderFee,
-          default_commission_rate: pricingSettings.defaultCommissionRate
-        })
+      await savePlatformTarifs({
+        price_per_km: pricingSettings.pricePerKm,
+        min_delivery_fee: pricingSettings.minDeliveryFee,
+        small_order_threshold: pricingSettings.smallOrderThreshold,
+        small_order_fee: pricingSettings.smallOrderFee,
+        default_commission_rate: pricingSettings.defaultCommissionRate
       }).catch(() => null);
       showToast("Paramètres & tarification enregistrés");
     } finally {
@@ -711,129 +725,11 @@ export const AdminDashboardPage: React.FC = () => {
     }
   };
 
-  const handleCreateDriverDemand = async () => {
-    if (!newDriverForm.fullName.trim() || !newDriverForm.phone.trim() || !newDriverForm.cin.trim()) {
-      showToast("Veuillez renseigner nom, téléphone et CIN", "error");
-      return;
-    }
-    const newId = `DRV-${Date.now().toString(36).toUpperCase()}`;
-    const newCourier: AdminCourier = {
-      id: newId,
-      fullName: newDriverForm.fullName.trim(),
-      phone: newDriverForm.phone.trim(),
-      email: newDriverForm.email.trim(),
-      cin: newDriverForm.cin.trim(),
-      lat: 30.415,
-      lng: -9.58,
-      isOnline: false,
-      vehicleType: (newDriverForm.vehicleType as any) || "motorcycle",
-      vehicleBrand: newDriverForm.vehicleBrand.trim() || "Moto",
-      vehicleModel: newDriverForm.vehicleModel.trim() || "",
-      vehiclePlate: newDriverForm.vehiclePlate.trim() || "",
-      licenseNumber: newDriverForm.licenseNumber.trim() || "",
-      status: "pending",
-      appliedDate: new Date().toLocaleDateString("fr-FR"),
-      rating: 5.0,
-      totalDeliveries: 0,
-      assignedOrdersCount: 0,
-      photoUrl: "/images/ui/driver-reference.jpg",
-      documents: {
-        cinPhotoUrl: "",
-        cinBackUrl: "",
-        vehiclePhotoUrl: "",
-        licensePhotoUrl: "",
-        registrationCardUrl: "",
-        insuranceUrl: ""
-      },
-      reviews: []
-    };
-    setCouriers((prev) => [newCourier, ...prev]);
-    setShowAddDriverModal(false);
-    setNewDriverForm({
-      fullName: "",
-      phone: "",
-      email: "",
-      cin: "",
-      vehicleType: "motorcycle",
-      vehicleBrand: "",
-      vehicleModel: "",
-      vehiclePlate: "",
-      licenseNumber: ""
-    });
-    showToast("Candidature livreur ajoutée avec succès");
-  };
-
-  const handleCreateRestauDemand = async () => {
-    if (
-      !newRestauForm.name.trim() ||
-      !newRestauForm.phone.trim() ||
-      !newRestauForm.managerName.trim()
-    ) {
-      showToast("Veuillez renseigner nom, gérant et téléphone", "error");
-      return;
-    }
-    const newRestaurant: AdminRestaurant = {
-      id: `REST-${Date.now().toString(36).toUpperCase()}`,
-      name: newRestauForm.name.trim(),
-      managerName: newRestauForm.managerName.trim(),
-      phone: newRestauForm.phone.trim(),
-      email: newRestauForm.email.trim(),
-      cuisine: newRestauForm.cuisine.trim() || "Restauration",
-      neighborhood: newRestauForm.neighborhood.trim() || "Agadir",
-      address: newRestauForm.address.trim() || "Agadir, Maroc",
-      rcNumber: newRestauForm.rcNumber.trim(),
-      iceNumber: newRestauForm.iceNumber.trim(),
-      branchesCount: 1,
-      commissionRate: newRestauForm.commissionRate || 15,
-      deliveryPricingMode: newRestauForm.deliveryPricingMode || "km",
-      customDeliveryFee: newRestauForm.customDeliveryFee || 12,
-      status: "pending",
-      appliedDate: new Date().toLocaleDateString("fr-FR"),
-      logo: "/images/restaurants/crusti.jpg",
-      rating: 5.0,
-      totalOrders: 0,
-      avgPrepMinutes: newRestauForm.avgPrepMinutes || 20,
-      branches: [
-        {
-          id: `b_${Date.now()}`,
-          name: `${newRestauForm.name.trim()} (${newRestauForm.neighborhood.trim() || "Agadir"})`,
-          neighborhood: newRestauForm.neighborhood.trim() || "Agadir",
-          address: newRestauForm.address.trim() || "Agadir, Maroc",
-          lat: 30.415,
-          lng: -9.562,
-          phone: newRestauForm.phone.trim()
-        }
-      ]
-    };
-    setRestaurants((prev) => [newRestaurant, ...prev]);
-    setShowAddRestauModal(false);
-    setNewRestauForm({
-      name: "",
-      managerName: "",
-      phone: "",
-      email: "",
-      cuisine: "",
-      neighborhood: "",
-      address: "",
-      rcNumber: "",
-      iceNumber: "",
-      commissionRate: 15,
-      deliveryPricingMode: "km",
-      customDeliveryFee: 12,
-      avgPrepMinutes: 20
-    });
-    showToast("Demande restaurant ajoutée avec succès");
-  };
-
-  // User Management Handlers (Requirement 4)
   const handleResetUserPassword = async (newPassword: string) => {
     if (!resetPasswordUser) return;
     setModalActionLoading(true);
     try {
-      const res = await apiFetch<any>(`/admin/users/${resetPasswordUser.id}/password`, {
-        method: "PUT",
-        body: JSON.stringify({ password: newPassword })
-      });
+      const res = await resetAdminUserPassword(resetPasswordUser.id, newPassword);
       showToast(res?.message || `Mot de passe mis à jour pour ${resetPasswordUser.name}`);
     } catch (err: any) {
       showToast(err?.message || "Erreur lors du changement de mot de passe", "error");
@@ -850,18 +746,11 @@ export const AdminDashboardPage: React.FC = () => {
   ) => {
     setModalActionLoading(true);
     try {
-      const res = await apiFetch<any>(`/admin/users/${targetUser.id}/ban`, {
-        method: "PATCH",
-        body: JSON.stringify({
-          is_banned: isBanning,
-          ban_reason: reason
-        })
-      });
+      const res = await toggleAdminUserBan(targetUser.id, isBanning, reason);
 
-      // Update local state
       setUsersList((prev) =>
         prev.map((u) =>
-          u.id === targetUser.id
+          String(u.id) === String(targetUser.id)
             ? {
                 ...u,
                 isBanned: isBanning,
@@ -883,7 +772,62 @@ export const AdminDashboardPage: React.FC = () => {
     }
   };
 
-  // CSV Export Handler
+  const handleOpenRestaurantAccount = async (
+    rest: AdminRestaurant,
+    branch?: RestaurantBranch
+  ) => {
+    const rAny = rest as any;
+    const bAny = branch as any;
+    let currentUsers = usersList;
+
+    if (currentUsers.length === 0) {
+      try {
+        const usersRes = await fetchAdminUsers();
+        const fetched = Array.isArray(usersRes?.users)
+          ? usersRes.users
+          : Array.isArray(usersRes?.data)
+          ? usersRes.data
+          : Array.isArray(usersRes)
+          ? usersRes
+          : [];
+        if (fetched.length > 0) {
+          setUsersList(fetched);
+          currentUsers = fetched;
+        }
+      } catch {
+        // Ignore if endpoint unavailable
+      }
+    }
+
+    const matchedUser = currentUsers.find((u: any) => {
+      if (bAny?.managerId && String(u.id) === String(bAny.managerId)) return true;
+      if (bAny?.manager_id && String(u.id) === String(bAny.manager_id)) return true;
+      if (bAny?.managerEmail && safeStr(u.email).toLowerCase() === safeStr(bAny.managerEmail).toLowerCase()) {
+        return true;
+      }
+      if (rAny.createdBy && String(u.id) === String(rAny.createdBy)) return true;
+      if (rAny.created_by && String(u.id) === String(rAny.created_by)) return true;
+      if (rAny.userId && String(u.id) === String(rAny.userId)) return true;
+      if (rest.email && safeStr(u.email).toLowerCase() === rest.email.toLowerCase()) {
+        return true;
+      }
+      return false;
+    });
+
+    setViewingRestauDossierId(null);
+    setViewingDriverDossierId(null);
+    setViewingOrderId(null);
+    setStatusFilter("all");
+    setActiveTab("utilisateurs");
+
+    if (matchedUser) {
+      setViewingUserDossierId(String(matchedUser.id));
+    } else {
+      setViewingUserDossierId(null);
+      setSearchQuery(bAny?.managerEmail || rest.email || branch?.name || rest.name);
+    }
+  };
+
   const handleExportCsv = (scope: "orders" | "couriers" | "restaurants" | "summary") => {
     const stamp = new Date().toISOString().slice(0, 10);
     if (scope === "orders") {
@@ -1007,22 +951,11 @@ export const AdminDashboardPage: React.FC = () => {
   const handleExportAdminPdf = async () => {
     setExportingPdf(true);
     try {
-      const token =
-        localStorage.getItem("token") || localStorage.getItem("auth_token") || "";
-      const apiBase = (import.meta as any).env?.VITE_API_URL || "/api";
-      const response = await fetch(`${apiBase}/restaurant/reports/statistics-pdf`, {
-        headers: {
-          Authorization: `Bearer ${token}`
-        }
-      });
-      if (!response.ok) throw new Error("Erreur génération PDF");
-      const blob = await response.blob();
-      const url = window.URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = `foodi-rapport-general-${new Date().toISOString().slice(0, 10)}.pdf`;
-      link.click();
-      window.URL.revokeObjectURL(url);
+      const blob = await downloadRestaurantStatisticsPdf();
+      downloadBlobFile(
+        blob,
+        `foodi-rapport-general-${new Date().toISOString().slice(0, 10)}.pdf`
+      );
       showToast("Rapport PDF généré avec succès");
     } catch {
       showToast("Impossible de télécharger le rapport PDF", "error");
@@ -1035,6 +968,7 @@ export const AdminDashboardPage: React.FC = () => {
     setActiveTab(tab);
     setViewingDriverDossierId(null);
     setViewingRestauDossierId(null);
+    setViewingUserDossierId(null);
     setViewingOrderId(null);
     setStatusFilter("all");
     setMobileMenuOpen(false);
@@ -1047,6 +981,8 @@ export const AdminDashboardPage: React.FC = () => {
       return `Dossier Livreur • ${activeDriverDossier?.fullName || viewingDriverDossierId}`;
     if (viewingRestauDossierId)
       return `Dossier Restaurant • ${activeRestauDossier?.name || viewingRestauDossierId}`;
+    if (viewingUserDossierId)
+      return `Dossier Utilisateur • ${activeUserDossier?.name || viewingUserDossierId}`;
     switch (activeTab) {
       case "vue":
         return "Vue d'ensemble";
@@ -1073,7 +1009,6 @@ export const AdminDashboardPage: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-[#FAF8F5] flex font-sans text-[#0B1020]">
-      {/* 1. Modular Sidebar */}
       <AdminSidebar
         activeTab={activeTab}
         onSelectTab={selectTab}
@@ -1090,14 +1025,15 @@ export const AdminDashboardPage: React.FC = () => {
         restaurantsTotalCount={restaurants.length}
         ordersTotalCount={ordersList.length}
         usersTotalCount={usersList.length}
-        isViewingDossierOrOrder={
-          Boolean(viewingDriverDossierId || viewingRestauDossierId || viewingOrderId)
-        }
+        isViewingDossierOrOrder={Boolean(
+          viewingDriverDossierId ||
+            viewingRestauDossierId ||
+            viewingUserDossierId ||
+            viewingOrderId
+        )}
       />
 
-      {/* Main Content Area */}
       <div className="flex-1 min-w-0 flex flex-col">
-        {/* 2. Modular Header */}
         <AdminHeader
           title={getDynamicHeaderTitle()}
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
@@ -1110,9 +1046,7 @@ export const AdminDashboardPage: React.FC = () => {
           serviceStatus={pricingSettings.serviceStatus}
         />
 
-        {/* 3. Main Dynamic Body */}
         <main className="flex-1 max-w-[1480px] w-full mx-auto p-4 sm:p-6 lg:p-8 space-y-6">
-          {/* Order Detail View */}
           {viewingOrderId ? (
             <AdminOrderDetail
               order={activeOrderDetails}
@@ -1128,7 +1062,6 @@ export const AdminDashboardPage: React.FC = () => {
               }}
             />
           ) : viewingDriverDossierId && activeDriverDossier && driverEditForm ? (
-            /* Driver Dossier View */
             <AdminDriverDossier
               dossier={activeDriverDossier}
               editForm={driverEditForm}
@@ -1140,7 +1073,6 @@ export const AdminDashboardPage: React.FC = () => {
               onZoomImage={setZoomImage}
             />
           ) : viewingRestauDossierId && activeRestauDossier && restauEditForm ? (
-            /* Restaurant Dossier View */
             <AdminRestaurantDossier
               dossier={activeRestauDossier}
               editForm={restauEditForm}
@@ -1151,9 +1083,18 @@ export const AdminDashboardPage: React.FC = () => {
               onBack={() => setViewingRestauDossierId(null)}
               onZoomImage={setZoomImage}
               pricingSettings={pricingSettings}
+              onOpenRestaurantAccount={handleOpenRestaurantAccount}
+              onCreateBranch={handleCreateBranch}
+            />
+          ) : viewingUserDossierId && activeUserDossier ? (
+            <AdminUserDossier
+              user={activeUserDossier}
+              onBack={() => setViewingUserDossierId(null)}
+              onOpenResetPasswordModal={(u) => setResetPasswordUser(u)}
+              onOpenBanModal={(u) => setBanModalUser(u)}
+              onZoomImage={setZoomImage}
             />
           ) : activeTab === "vue" ? (
-            /* Vue d'ensemble */
             <AdminOverviewTab
               totalRevenue={totalRevenue}
               totalFoodiCommission={totalFoodiCommission}
@@ -1168,31 +1109,22 @@ export const AdminDashboardPage: React.FC = () => {
               onExportSummaryCsv={() => handleExportCsv("summary")}
             />
           ) : activeTab === "dossiers_livreurs" ? (
-            /* Candidatures Livreurs */
             <AdminDemandesTab
               type="drivers"
               pendingCouriers={pendingCouriers}
               pendingRestaurants={pendingRestaurants}
-              onOpenAddModal={() => setShowAddDriverModal(true)}
               onViewDriverDossier={(id) => setViewingDriverDossierId(id)}
               onViewRestaurantDossier={(id) => setViewingRestauDossierId(id)}
-              onUpdateCourierStatus={handleUpdateCourierStatus}
-              onUpdateRestaurantStatus={handleUpdateRestaurantStatus}
             />
           ) : activeTab === "dossiers_restaurants" ? (
-            /* Demandes Restaurants */
             <AdminDemandesTab
               type="restaurants"
               pendingCouriers={pendingCouriers}
               pendingRestaurants={pendingRestaurants}
-              onOpenAddModal={() => setShowAddRestauModal(true)}
               onViewDriverDossier={(id) => setViewingDriverDossierId(id)}
               onViewRestaurantDossier={(id) => setViewingRestauDossierId(id)}
-              onUpdateCourierStatus={handleUpdateCourierStatus}
-              onUpdateRestaurantStatus={handleUpdateRestaurantStatus}
             />
           ) : activeTab === "livreurs" ? (
-            /* Flotte Livreurs */
             <AdminFleetAndPartnersTab
               tab="livreurs"
               couriers={couriers}
@@ -1201,14 +1133,12 @@ export const AdminDashboardPage: React.FC = () => {
               filteredRestaurants={filteredRestaurants}
               statusFilter={statusFilter}
               onStatusFilterChange={setStatusFilter}
-              onOpenAddModal={() => setShowAddDriverModal(true)}
               onExportCsv={handleExportCsv}
               onViewDriverDossier={(id) => setViewingDriverDossierId(id)}
               onViewRestaurantDossier={(id) => setViewingRestauDossierId(id)}
               pricingSettings={pricingSettings}
             />
           ) : activeTab === "restaurants" ? (
-            /* Restaurants Partenaires */
             <AdminFleetAndPartnersTab
               tab="restaurants"
               couriers={couriers}
@@ -1217,35 +1147,25 @@ export const AdminDashboardPage: React.FC = () => {
               filteredRestaurants={filteredRestaurants}
               statusFilter={statusFilter}
               onStatusFilterChange={setStatusFilter}
-              onOpenAddModal={() => setShowAddRestauModal(true)}
               onExportCsv={handleExportCsv}
               onViewDriverDossier={(id) => setViewingDriverDossierId(id)}
               onViewRestaurantDossier={(id) => setViewingRestauDossierId(id)}
               pricingSettings={pricingSettings}
             />
           ) : activeTab === "commandes" ? (
-            /* Commandes en Direct */
             <AdminOrdersTab
-              ordersList={ordersList}
-              filteredOrders={filteredOrders}
-              statusFilter={statusFilter}
-              onStatusFilterChange={setStatusFilter}
+              ordersList={filteredOrders}
               onExportCsv={() => handleExportCsv("orders")}
               onOpenReceipt={(o) => setReceiptOrder(o)}
-              onViewOrder={(id) => setViewingOrderId(id)}
             />
           ) : activeTab === "utilisateurs" ? (
-            /* Utilisateurs */
             <AdminUsersTab
               users={usersList}
               loading={usersLoading}
-              onOpenResetPasswordModal={(u) => setResetPasswordUser(u)}
-              onOpenBanModal={(u) => setBanModalUser(u)}
+              onOpenUserDossier={(id) => setViewingUserDossierId(id)}
               searchQuery={searchQuery}
-              onSearchChange={setSearchQuery}
             />
           ) : activeTab === "tarifs" ? (
-            /* Tarification */
             <AdminPricingAndSettingsTab
               tab="tarifs"
               pricingSettings={pricingSettings}
@@ -1254,7 +1174,6 @@ export const AdminDashboardPage: React.FC = () => {
               savingAction={savingAction}
             />
           ) : (
-            /* Paramètres Plateforme */
             <AdminPricingAndSettingsTab
               tab="parametres"
               pricingSettings={pricingSettings}
@@ -1266,27 +1185,10 @@ export const AdminDashboardPage: React.FC = () => {
         </main>
       </div>
 
-      {/* 4. Modals */}
       <OrderReceiptModal
         order={receiptOrder}
         onClose={() => setReceiptOrder(null)}
         viewerRole="admin"
-      />
-
-      <AddDriverModal
-        isOpen={showAddDriverModal}
-        onClose={() => setShowAddDriverModal(false)}
-        form={newDriverForm}
-        setForm={setNewDriverForm}
-        onSubmit={handleCreateDriverDemand}
-      />
-
-      <AddRestaurantModal
-        isOpen={showAddRestauModal}
-        onClose={() => setShowAddRestauModal(false)}
-        form={newRestauForm}
-        setForm={setNewRestauForm}
-        onSubmit={handleCreateRestauDemand}
       />
 
       <ResetPasswordModal
@@ -1310,7 +1212,6 @@ export const AdminDashboardPage: React.FC = () => {
         onClose={() => setZoomImage(null)}
       />
 
-      {/* Floating Toast Notification */}
       {toastMessage && (
         <div className="fixed bottom-6 right-6 z-50 animate-in fade-in slide-in-from-bottom-2 duration-200">
           <div

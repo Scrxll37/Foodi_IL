@@ -23,15 +23,18 @@ import { useApp } from "../context/AppContext";
 import { Restaurant } from "../types";
 import { HomeHeader } from "../components/HomeHeader";
 import {
+  cancelPendingOrderRequest,
   createOrder,
+  createPendingOrderRequest,
   fetchRestaurants,
   fetchTarifs,
-  PlatformTarifs
+  getApiBaseUrl,
+  PlatformTarifs,
+  pollPendingOrderRequest,
 } from "../services/api";
 
 const CONFIRMATION_TIMEOUT_SECONDS = 60;
 const MIN_ANIMATION_MS = 5000;
-const API_BASE = (import.meta as any).env?.VITE_API_URL || "/api";
 
 const VisaIcon: React.FC = () => (
   <span className="inline-flex items-center justify-center px-2.5 py-1 rounded-md bg-[#1434CB] text-white font-sans font-black italic text-[11px] tracking-wider leading-none shadow-2xs select-none">
@@ -90,7 +93,7 @@ export const OrderConfirmationPage: React.FC = () => {
     const handlePageHide = () => {
       if (pendingRequestIdRef.current && !isFinalizedRef.current) {
         navigator.sendBeacon?.(
-          `${API_BASE}/orders/pending-request/${pendingRequestIdRef.current}/cancel`
+          `${getApiBaseUrl()}/orders/pending-request/${pendingRequestIdRef.current}/cancel`
         );
       }
     };
@@ -442,17 +445,9 @@ export const OrderConfirmationPage: React.FC = () => {
         // ============================================================
         setStatusLabel(`En attente de confirmation de ${currentRestaurant.name}...`);
 
-        const reqRes = await fetch(`${API_BASE}/orders/pending-request`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload)
-        });
-
-        if (!reqRes.ok) {
+        const reqData = await createPendingOrderRequest(payload).catch(() => {
           throw new Error("Impossible d'envoyer la demande au restaurant.");
-        }
-
-        const reqData = await reqRes.json();
+        });
         const requestId: string = reqData?.requestId || reqData?.token || reqData?.id;
         if (!requestId) {
           throw new Error("Identifiant de demande invalide.");
@@ -465,9 +460,7 @@ export const OrderConfirmationPage: React.FC = () => {
 
         while (decision === "pending") {
           if (Date.now() >= deadline) {
-            fetch(`${API_BASE}/orders/pending-request/${requestId}/cancel`, {
-              method: "POST"
-            }).catch(() => {});
+            cancelPendingOrderRequest(requestId);
             submittingLockRef.current = false;
             setIsPlacingOrder(false);
             setRejectedReason(
@@ -478,9 +471,8 @@ export const OrderConfirmationPage: React.FC = () => {
 
           await new Promise((r) => setTimeout(r, 1500));
 
-          const pollRes = await fetch(`${API_BASE}/orders/pending-request/${requestId}`);
-          if (pollRes.ok) {
-            const pollData = await pollRes.json();
+          const pollData = await pollPendingOrderRequest(requestId).catch(() => null);
+          if (pollData) {
             const st = String(pollData?.status || "pending").toLowerCase();
             if (st === "accepted") {
               decision = "accepted";

@@ -54,30 +54,13 @@ interface DriverMapStageProps {
   onBackToHome: () => void;
 }
 
-// Greater Agadir boundaries (Anza/Aourir -> Inezgane/Ait Melloul, Coast -> Drarga/Tikouine)
-const AGADIR_CENTER: LatLng = [30.4215, -9.5982];
-const AGADIR_MIN_LAT = 30.28;
-const AGADIR_MAX_LAT = 30.52;
-const AGADIR_MIN_LNG = -9.72;
-const AGADIR_MAX_LNG = -9.42;
+import {
+  AGADIR_DRIVER_CENTER,
+  AGADIR_MAP_BOUNDS as AGADIR_BOUNDS,
+  clampLatLngToAgadir as clampToAgadir,
+} from "../utils/agadir";
 
-const AGADIR_BOUNDS: L.LatLngBoundsExpression = [
-  [AGADIR_MIN_LAT, AGADIR_MIN_LNG],
-  [AGADIR_MAX_LAT, AGADIR_MAX_LNG]
-];
-
-function clampToAgadir(coords: LatLng): LatLng {
-  const [lat, lng] = coords;
-  if (
-    lat < AGADIR_MIN_LAT ||
-    lat > AGADIR_MAX_LAT ||
-    lng < AGADIR_MIN_LNG ||
-    lng > AGADIR_MAX_LNG
-  ) {
-    return AGADIR_CENTER;
-  }
-  return coords;
-}
+const AGADIR_CENTER = AGADIR_DRIVER_CENTER;
 
 function getDistanceMeters(a: LatLng, b: LatLng): number {
   const R = 6371000;

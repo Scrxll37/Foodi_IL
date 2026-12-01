@@ -21,8 +21,7 @@ import {
 import "../styles/restaurant.css";
 import { HomeHeader } from "../components/HomeHeader";
 import { trackOrder } from "../services/api";
-
-type LatLng = [number, number];
+import type { LatLng } from "../types";
 
 const AGADIR_BOUNDS: L.LatLngBoundsExpression = [
   [30.30, -9.82],
