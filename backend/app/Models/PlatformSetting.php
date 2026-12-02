@@ -31,4 +31,18 @@ class PlatformSetting extends Model
             'default_commission_rate' => 'decimal:2',
         ];
     }
+
+    public static function current(): self
+    {
+        return static::query()->orderBy('id')->first()
+            ?? static::create([
+                'price_per_km' => 3.00,
+                'min_delivery_fee' => 10.00,
+                'small_order_threshold' => 50.00,
+                'small_order_fee' => 5.00,
+                'default_commission_rate' => 15.00,
+                'service_status' => 'open',
+                'currency' => 'MAD',
+            ]);
+    }
 }

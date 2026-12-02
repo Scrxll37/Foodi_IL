@@ -81,6 +81,14 @@ export const DriverApplyPage: React.FC = () => {
       return;
     }
 
+    // Block immediately if user is already an approved driver or restaurant manager
+    if (user.role === "driver") {
+      setAlreadyApplied(true);
+      setExistingDriverStatus("approved");
+    } else if (user.role === "restaurant") {
+      setBlockedByRestaurant(true);
+    }
+
     if (user.name && !fullName) setFullName(user.name);
     if (user.phone && !phone) setPhone(user.phone);
     if (user.email && !email) setEmail(user.email);
@@ -92,18 +100,32 @@ export const DriverApplyPage: React.FC = () => {
         .then((res: any) => {
           if (!mounted) return;
           if (
-            res?.hasRestaurantApplication &&
-            res?.restaurantStatus !== "rejected"
+            user.role === "restaurant" ||
+            (res?.hasRestaurantApplication && res?.restaurantStatus !== "rejected")
           ) {
             setBlockedByRestaurant(true);
           }
-          if (res?.hasDriverApplication) {
+          if (
+            user.role === "driver" ||
+            res?.hasDriverApplication ||
+            res?.driverStatus === "approved" ||
+            res?.driverStatus === "pending"
+          ) {
             setAlreadyApplied(true);
-            setExistingDriverStatus(res.driverStatus);
+            setExistingDriverStatus(
+              user.role === "driver" ? "approved" : res.driverStatus || "pending"
+            );
             setExistingDriverData(res.driverData || null);
             if (res.driverData?.reference) {
               setApplicationRef(res.driverData.reference);
             }
+          }
+        })
+        .catch(() => {
+          if (!mounted) return;
+          if (user.role === "driver") {
+            setAlreadyApplied(true);
+            setExistingDriverStatus("approved");
           }
         })
         .finally(() => {
@@ -116,7 +138,7 @@ export const DriverApplyPage: React.FC = () => {
     return () => {
       mounted = false;
     };
-  }, [user.isLoggedIn, user.id, user.name, user.phone, user.email, navigate, location.pathname]);
+  }, [user.isLoggedIn, user.id, user.role, user.name, user.phone, user.email, navigate, location.pathname]);
 
   const verifyRealImageSignature = async (file: File): Promise<boolean> => {
     const buffer = await file.slice(0, 8).arrayBuffer();
@@ -302,6 +324,12 @@ export const DriverApplyPage: React.FC = () => {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submittingLockRef.current || isSubmitting) return;
+
+    if (user.role === "driver" || alreadyApplied) {
+      setAlreadyApplied(true);
+      setExistingDriverStatus(user.role === "driver" ? "approved" : existingDriverStatus || "pending");
+      return;
+    }
 
     if (!validateStep1()) {
       setCurrentStep(1);
@@ -586,7 +614,9 @@ export const DriverApplyPage: React.FC = () => {
 
             <div className="space-y-2">
               <h2 className="text-xl sm:text-2xl font-black text-[#0B1020]">
-                Candidature coursier déjà enregistrée
+                {existingDriverStatus === "approved"
+                  ? "Vous êtes déjà coursier partenaire Foodi"
+                  : "Candidature coursier déjà enregistrée"}
               </h2>
               <div>
                 <span
@@ -608,8 +638,9 @@ export const DriverApplyPage: React.FC = () => {
             </div>
 
             <p className="text-xs sm:text-sm text-[#7A8194] max-w-md mx-auto leading-relaxed">
-              Une seule candidature coursier par compte et par numéro de téléphone est autorisée.
-              Votre dossier est déjà enregistré.
+              {existingDriverStatus === "approved"
+                ? "Votre profil livreur est actif. Vous ne pouvez pas soumettre une nouvelle candidature."
+                : "Une seule candidature coursier par compte et par numéro de téléphone est autorisée. Votre dossier est déjà enregistré."}
             </p>
 
             <div className="pt-2 flex items-center justify-center gap-3 flex-wrap">

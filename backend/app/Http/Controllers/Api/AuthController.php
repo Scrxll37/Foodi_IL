@@ -67,7 +67,6 @@ class AuthController extends Controller
             ], 403);
         }
 
-        // Risk-based login verification (inactivity > 30 days OR new IP + new device)
         $risk = $this->calculateLoginRiskScore($request, $user);
 
         if ($risk['score'] >= 50) {
@@ -77,6 +76,7 @@ class AuthController extends Controller
 
             if (empty($otpCode)) {
                 $code = (string) random_int(100000, 999999);
+                $now = now();
 
                 DB::table('email_verification_codes')
                     ->where('email', $user->email)
@@ -84,12 +84,15 @@ class AuthController extends Controller
                     ->delete();
 
                 DB::table('email_verification_codes')->insert([
-                    'email'      => $user->email,
-                    'code'       => hash('sha256', $code),
-                    'attempts'   => 0,
-                    'expires_at' => now()->addMinutes(10),
-                    'created_at' => now(),
-                    'updated_at' => now(),
+                    'email'              => $user->email,
+                    'user_id'            => $user->id,
+                    'code'               => hash('sha256', $code),
+                    'type'               => 'login',
+                    'device_fingerprint' => $this->getDeviceFingerprint($request),
+                    'attempts'           => 0,
+                    'expires_at'         => $now->copy()->addMinutes(5),
+                    'created_at'         => $now,
+                    'updated_at'         => $now,
                 ]);
 
                 $mailer = $this->makeMailer();
@@ -160,7 +163,6 @@ class AuthController extends Controller
                 ->update(['verified_at' => now(), 'updated_at' => now()]);
         }
 
-        // Update trusted device/IP/timestamp
         $user->last_login_at = now();
         $user->last_login_ip = (string) $request->ip();
         $user->last_device_fingerprint = $this->getDeviceFingerprint($request);
@@ -294,7 +296,6 @@ class AuthController extends Controller
             ], 422);
         }
 
-        // Valid code (even on 3rd try!) -> mark verified and create user
         DB::table('email_verification_codes')
             ->where('id', $record->id)
             ->update(['verified_at' => now(), 'updated_at' => now()]);
@@ -366,6 +367,7 @@ class AuthController extends Controller
         $user = $request->filled('user_id') ? User::find($request->input('user_id')) : null;
         $recipientName = trim((string) ($request->input('name') ?? ($user?->name ?: 'Client Foodi')));
         $code = (string) random_int(100000, 999999);
+        $now = now();
 
         DB::table('email_verification_codes')
             ->where('email', $targetEmail)
@@ -373,12 +375,15 @@ class AuthController extends Controller
             ->delete();
 
         DB::table('email_verification_codes')->insert([
-            'email'      => $targetEmail,
-            'code'       => hash('sha256', $code),
-            'attempts'   => 0,
-            'expires_at' => now()->addMinutes(10),
-            'created_at' => now(),
-            'updated_at' => now(),
+            'email'              => $targetEmail,
+            'user_id'            => $user?->id,
+            'code'               => hash('sha256', $code),
+            'type'               => $type === 'register' ? 'registration' : $type,
+            'device_fingerprint' => $this->getDeviceFingerprint($request),
+            'attempts'           => 0,
+            'expires_at'         => $now->copy()->addMinutes(5),
+            'created_at'         => $now,
+            'updated_at'         => $now,
         ]);
 
         $mailer = $this->makeMailer();

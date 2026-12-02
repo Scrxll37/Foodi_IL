@@ -2,9 +2,11 @@ import React, { useState, useEffect, useCallback } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useApp } from "../context/AppContext";
 import { AuthLayoutShell } from "../components/AuthLayoutShell";
-import { PhoneCountryInput } from "../components/PhoneCountryInput";
+import { PhoneCountryInput, validatePhoneByCountry } from "../components/PhoneCountryInput";
 import { OtpInput } from "../components/OtpInput";
 import { apiFetch, apiRegister, setAuthToken } from "../services/api";
+
+const MAX_OTP_ATTEMPTS = 3;
 
 export const RegisterPage: React.FC = () => {
   const navigate = useNavigate();
@@ -24,7 +26,7 @@ export const RegisterPage: React.FC = () => {
   const [agreed, setAgreed] = useState(true);
   const [honeypot, setHoneypot] = useState("");
   const [otp, setOtp] = useState("");
-  const [cooldown, setCooldown] = useState(0);
+  const [otpAttempts, setOtpAttempts] = useState(0);
   const [clientErrors, setClientErrors] = useState<Record<string, string>>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -35,12 +37,6 @@ export const RegisterPage: React.FC = () => {
       navigate("/?locked=register", { replace: true });
     }
   }, [navigate]);
-
-  useEffect(() => {
-    if (cooldown <= 0) return;
-    const t = setTimeout(() => setCooldown((c) => c - 1), 1000);
-    return () => clearTimeout(t);
-  }, [cooldown]);
 
   const triggerLockoutRedirect = useCallback(() => {
     localStorage.setItem("foodi_reg_lock_until", String(Date.now() + 10 * 60 * 1000));
@@ -61,13 +57,9 @@ export const RegisterPage: React.FC = () => {
       errs.email = "Veuillez renseigner une adresse email valide.";
     }
 
-    const cleanPhone = phone.replace(/\D/g, "");
-    if (!cleanPhone) {
-      errs.phone = "Veuillez renseigner votre numéro de téléphone.";
-    } else if (countryCode === "+212" && (cleanPhone.length < 9 || cleanPhone.length > 10)) {
-      errs.phone = "Numéro marocain invalide (ex: 6 12 34 56 78).";
-    } else if (cleanPhone.length < 7 || cleanPhone.length > 15) {
-      errs.phone = "Veuillez renseigner un numéro de téléphone valide.";
+    const phoneError = validatePhoneByCountry(countryCode, phone);
+    if (phoneError) {
+      errs.phone = phoneError;
     }
 
     setClientErrors(errs);
@@ -132,7 +124,7 @@ export const RegisterPage: React.FC = () => {
       });
 
       setOtp("");
-      setCooldown(30);
+      setOtpAttempts(0);
       setStep(4);
       window.scrollTo({ top: 0, behavior: "smooth" });
     } catch (err: any) {
@@ -152,6 +144,13 @@ export const RegisterPage: React.FC = () => {
   const submitRegisterWithOtp = useCallback(
     async (codeToVerify: string) => {
       if (isSubmitting || codeToVerify.length < 6) return;
+
+      if (otpAttempts >= MAX_OTP_ATTEMPTS) {
+        setClientErrors({
+          otp: "Nombre maximal de tentatives atteint (3/3)."
+        });
+        return;
+      }
 
       setIsSubmitting(true);
       setClientErrors({});
@@ -184,9 +183,15 @@ export const RegisterPage: React.FC = () => {
               : "/myaddress?complete=1";
           navigate(nextUrl, { replace: true });
         } else {
+          const nextAttempts = otpAttempts + 1;
+          const remaining = Math.max(0, MAX_OTP_ATTEMPTS - nextAttempts);
+          setOtpAttempts(nextAttempts);
           setOtp("");
           setClientErrors({
-            otp: res.message || "Code invalide ou expiré. Veuillez réessayer."
+            otp:
+              remaining > 0
+                ? `${res.message || "Code invalide."} (${remaining} tentative${remaining > 1 ? "s" : ""} restante${remaining > 1 ? "s" : ""})`
+                : "Nombre maximal de tentatives atteint (3/3)."
           });
         }
       } catch (err: any) {
@@ -194,9 +199,15 @@ export const RegisterPage: React.FC = () => {
           triggerLockoutRedirect();
           return;
         }
+        const nextAttempts = otpAttempts + 1;
+        const remaining = Math.max(0, MAX_OTP_ATTEMPTS - nextAttempts);
+        setOtpAttempts(nextAttempts);
         setOtp("");
         setClientErrors({
-          otp: err?.message || "Code invalide ou expiré. Veuillez réessayer."
+          otp:
+            remaining > 0
+              ? `${err?.message || "Code invalide."} (${remaining} tentative${remaining > 1 ? "s" : ""} restante${remaining > 1 ? "s" : ""})`
+              : "Nombre maximal de tentatives atteint (3/3)."
         });
       } finally {
         setIsSubmitting(false);
@@ -204,6 +215,7 @@ export const RegisterPage: React.FC = () => {
     },
     [
       isSubmitting,
+      otpAttempts,
       countryCode,
       phone,
       name,
@@ -708,7 +720,7 @@ export const RegisterPage: React.FC = () => {
               <i className="fa-solid fa-envelope-open-text" style={{ color: "#F25C05", marginLeft: "6px" }} />
             </h1>
             <p className="auth-subtitle">
-              Entrez le code à 6 chiffres envoyé à <strong>{email.trim()}</strong>
+              Entrez le code à 6 chiffres envoyé à <strong>{email.trim()}</strong> (valide 5 min)
             </p>
           </div>
 
@@ -721,7 +733,7 @@ export const RegisterPage: React.FC = () => {
               }}
               onComplete={submitRegisterWithOtp}
               hasError={Boolean(clientErrors.otp)}
-              disabled={isSubmitting}
+              disabled={isSubmitting || otpAttempts >= MAX_OTP_ATTEMPTS}
             />
 
             {clientErrors.otp && (
@@ -748,7 +760,7 @@ export const RegisterPage: React.FC = () => {
             <div
               style={{
                 display: "flex",
-                justifyContent: "space-between",
+                justifyContent: "flex-start",
                 alignItems: "center",
                 marginTop: "14px",
                 fontSize: "0.8125rem"
@@ -759,6 +771,7 @@ export const RegisterPage: React.FC = () => {
                 onClick={() => {
                   setStep(1);
                   setOtp("");
+                  setOtpAttempts(0);
                   setClientErrors({});
                 }}
                 style={{
@@ -771,31 +784,16 @@ export const RegisterPage: React.FC = () => {
               >
                 Modifier l'adresse email
               </button>
-
-              <button
-                type="button"
-                disabled={cooldown > 0 || isSubmitting}
-                onClick={() => handleSendOtp()}
-                style={{
-                  background: "none",
-                  border: "none",
-                  color: cooldown > 0 ? "#9CA3AF" : "#F25C05",
-                  fontWeight: 700,
-                  cursor: cooldown > 0 ? "not-allowed" : "pointer"
-                }}
-              >
-                {cooldown > 0 ? `Renvoyer (${cooldown}s)` : "Renvoyer le code"}
-              </button>
             </div>
 
             <button
               type="submit"
-              disabled={isSubmitting || otp.length < 6}
+              disabled={isSubmitting || otp.length < 6 || otpAttempts >= MAX_OTP_ATTEMPTS}
               className="auth-action-btn"
               style={{
                 marginTop: "1rem",
-                opacity: otp.length < 6 ? 0.6 : 1,
-                cursor: otp.length < 6 ? "not-allowed" : "pointer"
+                opacity: otp.length < 6 || otpAttempts >= MAX_OTP_ATTEMPTS ? 0.6 : 1,
+                cursor: otp.length < 6 || otpAttempts >= MAX_OTP_ATTEMPTS ? "not-allowed" : "pointer"
               }}
             >
               <span>{isSubmitting ? "Création du compte..." : "Valider et créer mon compte"}</span>

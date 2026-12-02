@@ -66,6 +66,27 @@ type DishWithCategory = Dish & { categoryName?: string };
 
 const MAX_IMAGE_BYTES = 1.5 * 1024 * 1024;
 
+function getAssignedCourierName(order: any): string {
+  if (!order) return "";
+  return String(
+    order.courierName ||
+      order.courier_name ||
+      order.driverName ||
+      order.driver_name ||
+      order.courier?.name ||
+      order.driver?.name ||
+      ""
+  ).trim();
+}
+
+function hasAssignedCourier(order: any): boolean {
+  if (!order) return false;
+  if (getAssignedCourierName(order)) return true;
+  const courierId =
+    order.courier_id ?? order.courierId ?? order.driver_id ?? order.driverId ?? null;
+  return courierId !== null && courierId !== undefined && String(courierId).trim() !== "";
+}
+
 export const RestaurantDashboardPage: React.FC = () => {
   const { user, logout, updateUser } = useApp() as any;
   const navigate = useNavigate();
@@ -88,6 +109,7 @@ export const RestaurantDashboardPage: React.FC = () => {
   const [searchingDrivers, setSearchingDrivers] = useState<
     Record<string, { attempts: number; pinged: number; message: string }>
   >({});
+  const driverSearchDisabledRef = useRef<Set<string>>(new Set());
 
   const [selectedBranchScope, setSelectedBranchScope] = useState<string>("all");
   const [financePeriod, setFinancePeriod] = useState<FinancePeriod>("all");
@@ -446,7 +468,7 @@ export const RestaurantDashboardPage: React.FC = () => {
           (effectiveBranches[0]?.id !== undefined &&
             String(targetBranchId) === String(effectiveBranches[0].id));
 
-        const scopedFromApi = await fetchOrders(undefined, undefined, undefined, {
+        const listFromApi = await fetchOrders(undefined, undefined, undefined, {
           restaurantId: effectiveRest.id,
           branchId: !userIsSiege && resolvedBranch ? resolvedBranch.id : undefined
         });
@@ -454,7 +476,15 @@ export const RestaurantDashboardPage: React.FC = () => {
         const normalizeId = (val: any) =>
           String(val ?? "").replace(/^branch_/i, "").trim();
 
-        const strictlyFiltered = (scopedFromApi || []).filter((o: any) => {
+        const validBrandIds = new Set<string>(
+          [
+            normalizeId(effectiveRest.id),
+            normalizeId((effectiveRest as any).parent_restaurant_id),
+            ...effectiveBranches.map((b: RestaurantBranch) => normalizeId(b.id))
+          ].filter(Boolean)
+        );
+
+        const matchesScope = (o: any) => {
           const orderRestId = normalizeId(o.restaurantId ?? o.restaurant_id);
           const orderBranchId = normalizeId(o.branchId ?? o.branch_id);
 
@@ -467,11 +497,17 @@ export const RestaurantDashboardPage: React.FC = () => {
             );
           }
 
+          if (!orderRestId && !orderBranchId) {
+            return true;
+          }
+
           return (
-            orderRestId === normalizeId(effectiveRest.id) ||
-            effectiveBranches.some((b: RestaurantBranch) => normalizeId(b.id) === orderBranchId)
+            (orderRestId !== "" && validBrandIds.has(orderRestId)) ||
+            (orderBranchId !== "" && validBrandIds.has(orderBranchId))
           );
-        });
+        };
+
+        const strictlyFiltered = (listFromApi || []).filter(matchesScope);
 
         const serverAutoAccept = Boolean(
           resolvedBranch?.autoAcceptOrders ??
@@ -502,41 +538,55 @@ export const RestaurantDashboardPage: React.FC = () => {
               pendingToAccept.map((o: any) =>
                 updateOrderStatus({
                   token: o.token,
-                  id: o.id,
+                  id: String(o.id),
                   status: "accepted",
                   actorId: user?.id
                 }).catch(() => null)
               )
             );
 
-            const refreshedAfterAccept = await fetchOrders(undefined, undefined, undefined, {
+            const refreshedList = await fetchOrders(undefined, undefined, undefined, {
               restaurantId: effectiveRest.id,
               branchId: !userIsSiege && resolvedBranch ? resolvedBranch.id : undefined
             });
 
-            const reFiltered = (refreshedAfterAccept || []).filter((o: any) => {
-              const orderRestId = normalizeId(o.restaurantId ?? o.restaurant_id);
-              const orderBranchId = normalizeId(o.branchId ?? o.branch_id);
-              if (!userIsSiege && resolvedBranch) {
-                const targetBId = normalizeId(resolvedBranch.id);
-                return (
-                  orderBranchId === targetBId ||
-                  orderRestId === targetBId ||
-                  (!orderBranchId && orderRestId === normalizeId(effectiveRest.id))
-                );
-              }
-              return (
-                orderRestId === normalizeId(effectiveRest.id) ||
-                effectiveBranches.some((b: RestaurantBranch) => normalizeId(b.id) === orderBranchId)
-              );
-            });
+            const reFiltered = (refreshedList || []).filter(matchesScope);
 
-            setOrders(reFiltered);
+            setOrders((prev) => {
+              if (reFiltered.length === 0 && prev.length > 0) {
+                return prev;
+              }
+              return reFiltered;
+            });
             return;
           }
         }
 
-        setOrders(strictlyFiltered);
+        setOrders((prev) => {
+          if (strictlyFiltered.length === 0 && prev.length > 0 && (listFromApi || []).length === 0) {
+            return prev;
+          }
+          const matchedFromPrev = prev.filter((p) => {
+            const pId = String(p.id);
+            const pDbId = p.dbId ? String(p.dbId) : "";
+            const pToken = p.token ? String(p.token) : "";
+            const st = String(p.rawStatus ?? p.status ?? "").toLowerCase();
+            const isStillActive =
+              st !== "completed" &&
+              st !== "delivered" &&
+              st !== "cancelled" &&
+              st !== "rejected";
+            const inFiltered = strictlyFiltered.some(
+              (f) =>
+                String(f.id) === pId ||
+                (pDbId && String(f.dbId || f.id) === pDbId) ||
+                (pToken && String(f.token) === pToken)
+            );
+            return isStillActive && !inFiltered;
+          });
+
+          return [...strictlyFiltered, ...matchedFromPrev];
+        });
       } catch {
       } finally {
         setLoading(false);
@@ -611,7 +661,6 @@ export const RestaurantDashboardPage: React.FC = () => {
         raw === "delivered" ||
         raw === "cancelled" ||
         raw === "rejected" ||
-        front === "in_delivery" ||
         front === "delivered" ||
         front === "cancelled" ||
         deliv === "picked_up" ||
@@ -622,7 +671,6 @@ export const RestaurantDashboardPage: React.FC = () => {
         if (
           raw === "completed" ||
           front === "delivered" ||
-          front === "in_delivery" ||
           deliv === "picked_up" ||
           deliv === "delivered"
         ) {
@@ -650,14 +698,16 @@ export const RestaurantDashboardPage: React.FC = () => {
     };
   }, [scopedOrders]);
 
-  // Continuous driver search loop: keeps pinging available couriers every 8s until a driver is assigned
   useEffect(() => {
-    const unassignedActive = [...kitchenOrders, ...readyOrders].filter(
-      (o: any) => !o.courierName && !o.courier_name && !o.courier_id && !o.courierId
-    );
+    const unassignedActive = [...kitchenOrders, ...readyOrders].filter((o: any) => {
+      if (hasAssignedCourier(o)) return false;
+      const key = String(o.id);
+      if (driverSearchDisabledRef.current.has(key)) return false;
+      const candidateId = o.dbId ?? o.id;
+      return candidateId !== undefined && candidateId !== null && /^\d+$/.test(String(candidateId));
+    });
 
     if (unassignedActive.length === 0) {
-      setSearchingDrivers({});
       return;
     }
 
@@ -665,45 +715,49 @@ export const RestaurantDashboardPage: React.FC = () => {
 
     const pingCouriers = async () => {
       for (const ord of unassignedActive) {
-        const orderId = ord.id;
+        const orderId = ord.dbId ?? ord.id;
+        const stateKey = String(ord.id);
+        if (driverSearchDisabledRef.current.has(stateKey)) continue;
+
         try {
-          const data = await searchOrderDriver(orderId);
+          const data: any = await searchOrderDriver(orderId);
           if (!isMounted) return;
 
-          if (data.assigned) {
+          if (data?.assigned || data?.courier || data?.courier_name || data?.driver_name) {
+            driverSearchDisabledRef.current.add(stateKey);
             setSearchingDrivers((prev) => {
               const copy = { ...prev };
-              delete copy[String(orderId)];
+              delete copy[stateKey];
               return copy;
             });
             loadDashboardData(true);
           } else {
             setSearchingDrivers((prev) => ({
               ...prev,
-              [String(orderId)]: {
-                attempts: data.attempts || (prev[String(orderId)]?.attempts || 0) + 1,
-                pinged: data.online_couriers_pinged || 0,
+              [stateKey]: {
+                attempts: data?.attempts || (prev[stateKey]?.attempts || 0) + 1,
+                pinged: data?.online_couriers_pinged || 0,
                 message:
-                  data.message || "Recherche d'un livreur disponible en cours..."
+                  data?.message || "Recherche d'un livreur disponible en cours..."
               }
             }));
           }
-        } catch {
+        } catch (err: any) {
           if (!isMounted) return;
-          setSearchingDrivers((prev) => ({
-            ...prev,
-            [String(orderId)]: {
-              attempts: (prev[String(orderId)]?.attempts || 0) + 1,
-              pinged: prev[String(orderId)]?.pinged || 0,
-              message: "Recherche d'un livreur disponible en cours..."
-            }
-          }));
+          if (err?.status === 500 || err?.status === 404) {
+            driverSearchDisabledRef.current.add(stateKey);
+            setSearchingDrivers((prev) => {
+              const copy = { ...prev };
+              delete copy[stateKey];
+              return copy;
+            });
+          }
         }
       }
     };
 
     pingCouriers();
-    const timer = setInterval(pingCouriers, 8000);
+    const timer = setInterval(pingCouriers, 10000);
 
     return () => {
       isMounted = false;
@@ -879,30 +933,57 @@ export const RestaurantDashboardPage: React.FC = () => {
 
   const handleOrderTransition = async (order: any, nextStatus: string) => {
     const prevOrders = [...orders];
+    const orderKey = String(order.token || order.id);
 
     if (nextStatus === "rejected") {
-      setOrders((curr) => curr.filter((item) => item.id !== order.id));
+      setOrders((curr) =>
+        curr.filter((item) => String(item.token || item.id) !== orderKey)
+      );
     } else {
+      const mappedRaw = nextStatus === "accepted" ? "accepted" : nextStatus;
+      const mappedFront = nextStatus === "accepted" ? "preparing" : nextStatus;
       setOrders((curr) =>
         curr.map((item) =>
-          item.id === order.id
+          String(item.token || item.id) === orderKey
             ? {
                 ...item,
-                rawStatus: nextStatus === "accepted" ? "preparing" : nextStatus,
-                status: nextStatus === "accepted" ? "preparing" : nextStatus
+                rawStatus: mappedRaw,
+                status: mappedFront,
+                isPendingConfirmation: false
               }
             : item
         )
       );
+      setSelectedOrderId(String(order.id));
     }
 
     try {
-      await updateOrderStatus({
+      const updatedRecord: any = await updateOrderStatus({
         token: order.token,
-        id: order.id,
+        id: String(order.id),
         status: nextStatus,
         actorId: user?.id
       });
+
+      if (updatedRecord && nextStatus !== "rejected") {
+        setOrders((curr) => {
+          const exists = curr.some(
+            (item) =>
+              String(item.id) === String(updatedRecord.id) ||
+              (updatedRecord.token && String(item.token) === String(updatedRecord.token))
+          );
+          if (exists) {
+            return curr.map((item) =>
+              String(item.id) === String(updatedRecord.id) ||
+              (updatedRecord.token && String(item.token) === String(updatedRecord.token))
+                ? { ...item, ...updatedRecord }
+                : item
+            );
+          }
+          return [updatedRecord, ...curr];
+        });
+      }
+
       await loadDashboardData(true);
     } catch {
       setOrders(prevOrders);
@@ -1492,12 +1573,8 @@ export const RestaurantDashboardPage: React.FC = () => {
     </div>
   );
 
-  const selectedOrderHasDriver = Boolean(
-    selectedLiveOrder?.courierName ||
-      selectedLiveOrder?.courier_name ||
-      selectedLiveOrder?.courier_id ||
-      selectedLiveOrder?.courierId
-  );
+  const selectedCourierName = getAssignedCourierName(selectedLiveOrder);
+  const selectedOrderHasDriver = hasAssignedCourier(selectedLiveOrder);
   const selectedOrderSearchState = selectedLiveOrder
     ? searchingDrivers[String(selectedLiveOrder.id)]
     : undefined;
@@ -1748,13 +1825,9 @@ export const RestaurantDashboardPage: React.FC = () => {
                             (acc: number, it: any) => acc + Number(it.quantity || 1),
                             0
                           );
-                          const hasCourier = Boolean(
-                            order.courierName ||
-                              order.courier_name ||
-                              order.courier_id ||
-                              order.courierId
-                          );
-                          const alertWave = searchingDrivers[String(order.id)]?.attempts;
+                          const courierName = getAssignedCourierName(order);
+                          const hasCourier = hasAssignedCourier(order);
+                          const searchInfo = searchingDrivers[String(order.id)];
 
                           return (
                             <div
@@ -1788,12 +1861,19 @@ export const RestaurantDashboardPage: React.FC = () => {
                                     </span>
                                   )}
                                   {(order._stage === "kitchen" || order._stage === "ready") &&
-                                    !hasCourier && (
+                                    hasCourier && (
+                                      <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-50 text-[#12A150] inline-flex items-center gap-1">
+                                        <Truck className="w-3 h-3" />
+                                        <span>{courierName || "Livreur assigné"}</span>
+                                      </span>
+                                    )}
+                                  {(order._stage === "kitchen" || order._stage === "ready") &&
+                                    !hasCourier &&
+                                    searchInfo && (
                                       <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-[#FFF3EA] text-[#FF5A00] inline-flex items-center gap-1 animate-pulse">
                                         <Truck className="w-3 h-3" />
                                         <span>
-                                          Recherche livreur
-                                          {alertWave ? ` #${alertWave}` : "..."}
+                                          Recherche livreur #{searchInfo.attempts}
                                         </span>
                                       </span>
                                     )}
@@ -1857,7 +1937,7 @@ export const RestaurantDashboardPage: React.FC = () => {
                                 Commande #{selectedLiveOrder.id}
                               </span>
                               <span className="text-xs font-bold text-[#7A8194]">
-                                - {selectedLiveOrder.date}
+                                • {selectedLiveOrder.date}
                               </span>
                             </div>
                             <p className="text-xs text-[#7A8194] mt-0.5">
@@ -1881,17 +1961,32 @@ export const RestaurantDashboardPage: React.FC = () => {
 
                         {(selectedLiveOrder._stage === "kitchen" ||
                           selectedLiveOrder._stage === "ready") &&
-                          !selectedOrderHasDriver && (
+                          hasAssignedCourier(selectedLiveOrder) && (
+                            <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 flex items-center justify-between gap-3">
+                              <div className="flex items-center gap-2.5 text-xs font-black text-[#12A150]">
+                                <Truck className="w-4 h-4 shrink-0" />
+                                <span>
+                                  Livreur assigné :{" "}
+                                  {selectedCourierName || "Livreur en route"}
+                                </span>
+                              </div>
+                              <span className="px-2.5 py-1 rounded-full bg-white text-[#12A150] border border-emerald-200 text-[10px] font-black shrink-0">
+                                Confirmé
+                              </span>
+                            </div>
+                          )}
+
+                        {(selectedLiveOrder._stage === "kitchen" ||
+                          selectedLiveOrder._stage === "ready") &&
+                          !selectedOrderHasDriver &&
+                          selectedOrderSearchState && (
                             <div className="p-3.5 rounded-2xl bg-[#FFF3EA] border border-[#FF5A00]/30 flex items-center justify-between gap-3 animate-pulse">
                               <div className="flex items-center gap-2.5 text-xs font-black text-[#FF5A00]">
                                 <Loader2 className="w-4 h-4 animate-spin shrink-0" />
-                                <span>
-                                  {selectedOrderSearchState?.message ||
-                                    "Recherche d'un livreur disponible en cours..."}
-                                </span>
+                                <span>{selectedOrderSearchState.message}</span>
                               </div>
                               <span className="px-2.5 py-1 rounded-full bg-white text-[#0B1020] border border-[#0B1020]/10 text-[10px] font-black shrink-0">
-                                Alerte #{selectedOrderSearchState?.attempts || 1}
+                                Alerte #{selectedOrderSearchState.attempts}
                               </span>
                             </div>
                           )}
@@ -1903,8 +1998,8 @@ export const RestaurantDashboardPage: React.FC = () => {
                                 Code PIN Remise Livreur
                               </span>
                               <span className="text-xs text-emerald-700 font-semibold">
-                                {selectedLiveOrder.courierName
-                                  ? `Livreur assigné : ${selectedLiveOrder.courierName}`
+                                {selectedCourierName
+                                  ? `Livreur assigné : ${selectedCourierName}`
                                   : "En attente d'arrivée du livreur"}
                               </span>
                             </div>
@@ -2476,7 +2571,7 @@ export const RestaurantDashboardPage: React.FC = () => {
                               </td>
                               <td className="py-3.5 px-3 font-bold">{o.customerName}</td>
                               <td className="py-3.5 px-3 text-[#7A8194] font-semibold">
-                                {o.courierName || "—"}
+                                {getAssignedCourierName(o) || "—"}
                               </td>
                               <td className="py-3.5 px-3 font-black">
                                 {o.subtotal ?? o.total} DH

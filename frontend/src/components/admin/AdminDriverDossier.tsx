@@ -21,10 +21,18 @@ interface AdminDriverDossierProps {
   setEditForm: React.Dispatch<React.SetStateAction<any>>;
   onSave: () => void;
   savingAction: boolean;
-  onUpdateStatus: (id: string, status: "active" | "suspended" | "rejected") => void;
+  onUpdateStatus: (id: string, status: "active" | "suspended" | "rejected") => void | Promise<void>;
   onBack: () => void;
   onZoomImage: (zoom: { title: string; url: string }) => void;
 }
+
+const normalizeStatus = (value?: string): "active" | "pending" | "suspended" | "rejected" => {
+  const s = String(value || "").toLowerCase();
+  if (s === "active" || s === "approved") return "active";
+  if (s === "suspended") return "suspended";
+  if (s === "rejected") return "rejected";
+  return "pending";
+};
 
 export const AdminDriverDossier: React.FC<AdminDriverDossierProps> = ({
   dossier,
@@ -38,6 +46,8 @@ export const AdminDriverDossier: React.FC<AdminDriverDossierProps> = ({
 }) => {
   const [blobAvatarUrl, setBlobAvatarUrl] = useState<string | null>(null);
   const [blobDocs, setBlobDocs] = useState<Record<string, string>>({});
+  const [updatingStatus, setUpdatingStatus] = useState(false);
+  const [confirmedStatus, setConfirmedStatus] = useState<"active" | "pending" | "suspended" | "rejected" | null>(null);
 
   const docList = [
     { label: "CIN Recto", url: dossier.documents?.cinPhotoUrl },
@@ -47,6 +57,21 @@ export const AdminDriverDossier: React.FC<AdminDriverDossierProps> = ({
     { label: "Attestation Assurance", url: dossier.documents?.insuranceUrl },
     { label: "Photo Moto", url: dossier.documents?.vehiclePhotoUrl },
   ].filter((d) => Boolean(d.url));
+
+  useEffect(() => {
+    setConfirmedStatus(null);
+  }, [dossier.id]);
+
+  useEffect(() => {
+    const propStatus = normalizeStatus(dossier.status);
+    if (confirmedStatus && propStatus === confirmedStatus) {
+      setConfirmedStatus(null);
+    }
+    const targetStatus = confirmedStatus ?? propStatus;
+    setEditForm((prev: any) =>
+      prev && prev.status !== targetStatus ? { ...prev, status: targetStatus } : prev
+    );
+  }, [dossier.id, dossier.status, confirmedStatus, setEditForm]);
 
   useEffect(() => {
     let cancelled = false;
@@ -104,6 +129,18 @@ export const AdminDriverDossier: React.FC<AdminDriverDossierProps> = ({
     dossier.documents?.vehiclePhotoUrl,
   ]);
 
+  const handleStatusUpdate = async (nextStatus: "active" | "suspended" | "rejected") => {
+    if (updatingStatus || savingAction) return;
+    setUpdatingStatus(true);
+    try {
+      await onUpdateStatus(dossier.id, nextStatus);
+      setConfirmedStatus(nextStatus);
+      setEditForm((prev: any) => (prev ? { ...prev, status: nextStatus } : null));
+    } finally {
+      setUpdatingStatus(false);
+    }
+  };
+
   const avatarSrc =
     blobAvatarUrl || resolveAdminImageUrl(dossier.photoUrl, DEFAULT_AVATAR);
 
@@ -113,6 +150,8 @@ export const AdminDriverDossier: React.FC<AdminDriverDossierProps> = ({
       ? dossier.rating
       : Number(dossier.rating);
   const hasRating = Number.isFinite(numericRating) && numericRating > 0;
+
+  const currentStatus = confirmedStatus ?? normalizeStatus(editForm?.status || dossier.status);
 
   const renderStatusBadge = (status: string) => {
     const s = String(status || "").toLowerCase();
@@ -137,6 +176,14 @@ export const AdminDriverDossier: React.FC<AdminDriverDossierProps> = ({
         <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-black bg-red-50 text-red-600 border border-red-200">
           <span className="w-1.5 h-1.5 rounded-full bg-red-500" />
           Suspendu
+        </span>
+      );
+    }
+    if (s === "rejected") {
+      return (
+        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-black bg-red-50 text-red-600 border border-red-200">
+          <span className="w-1.5 h-1.5 rounded-full bg-red-500" />
+          Refusé
         </span>
       );
     }
@@ -177,7 +224,7 @@ export const AdminDriverDossier: React.FC<AdminDriverDossierProps> = ({
               <h2 className="font-black text-lg text-[#0B1020] truncate">
                 {dossier.fullName}
               </h2>
-              {renderStatusBadge(dossier.status)}
+              {renderStatusBadge(currentStatus)}
               <span className="text-xs font-bold text-[#7A8194]">CIN: {cinIdentifier}</span>
             </div>
             <p className="text-xs text-[#7A8194] mt-0.5">
@@ -196,52 +243,44 @@ export const AdminDriverDossier: React.FC<AdminDriverDossierProps> = ({
             Retour
           </button>
 
-          {editForm.status === "pending" && (
+          {currentStatus === "pending" && (
             <>
               <button
                 type="button"
-                onClick={() => {
-                  onUpdateStatus(dossier.id, "rejected");
-                  setEditForm((prev: any) => (prev ? { ...prev, status: "rejected" } : null));
-                }}
-                className="px-3.5 py-2 rounded-xl bg-red-50 hover:bg-red-100 text-red-600 text-xs font-black cursor-pointer transition-colors"
+                disabled={updatingStatus || savingAction}
+                onClick={() => handleStatusUpdate("rejected")}
+                className="px-3.5 py-2 rounded-xl bg-red-50 hover:bg-red-100 text-red-600 text-xs font-black cursor-pointer transition-colors disabled:opacity-50"
               >
                 Refuser
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  onUpdateStatus(dossier.id, "active");
-                  setEditForm((prev: any) => (prev ? { ...prev, status: "active" } : null));
-                }}
-                className="px-4 py-2 rounded-xl bg-[#12A150] hover:bg-[#0f8a44] text-white text-xs font-black cursor-pointer transition-colors"
+                disabled={updatingStatus || savingAction}
+                onClick={() => handleStatusUpdate("active")}
+                className="px-4 py-2 rounded-xl bg-[#12A150] hover:bg-[#0f8a44] text-white text-xs font-black cursor-pointer transition-colors disabled:opacity-50"
               >
-                Valider le dossier
+                {updatingStatus ? "Validation..." : "Valider le dossier"}
               </button>
             </>
           )}
 
-          {editForm.status === "active" && (
+          {currentStatus === "active" && (
             <button
               type="button"
-              onClick={() => {
-                onUpdateStatus(dossier.id, "suspended");
-                setEditForm((prev: any) => (prev ? { ...prev, status: "suspended" } : null));
-              }}
-              className="px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-700 text-xs font-black cursor-pointer transition-colors"
+              disabled={updatingStatus || savingAction}
+              onClick={() => handleStatusUpdate("suspended")}
+              className="px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-700 text-xs font-black cursor-pointer transition-colors disabled:opacity-50"
             >
               Suspendre
             </button>
           )}
 
-          {editForm.status === "suspended" && (
+          {currentStatus === "suspended" && (
             <button
               type="button"
-              onClick={() => {
-                onUpdateStatus(dossier.id, "active");
-                setEditForm((prev: any) => (prev ? { ...prev, status: "active" } : null));
-              }}
-              className="px-3.5 py-2 rounded-xl bg-[#12A150] hover:bg-[#0f8a44] text-white text-xs font-black cursor-pointer transition-colors"
+              disabled={updatingStatus || savingAction}
+              onClick={() => handleStatusUpdate("active")}
+              className="px-3.5 py-2 rounded-xl bg-[#12A150] hover:bg-[#0f8a44] text-white text-xs font-black cursor-pointer transition-colors disabled:opacity-50"
             >
               Réactiver
             </button>
@@ -249,7 +288,7 @@ export const AdminDriverDossier: React.FC<AdminDriverDossierProps> = ({
 
           <button
             type="button"
-            disabled={savingAction}
+            disabled={savingAction || updatingStatus}
             onClick={onSave}
             className="px-4 py-2 rounded-xl bg-[#FF5A00] hover:bg-[#e04f00] text-white text-xs font-black cursor-pointer transition-colors disabled:opacity-50"
           >
@@ -425,7 +464,7 @@ export const AdminDriverDossier: React.FC<AdminDriverDossierProps> = ({
             <div className="sm:col-span-2">
               <label className="font-bold text-[#7A8194] block mb-1">Statut compte</label>
               <select
-                value={editForm.status}
+                value={currentStatus}
                 onChange={(e) =>
                   setEditForm({
                     ...editForm,

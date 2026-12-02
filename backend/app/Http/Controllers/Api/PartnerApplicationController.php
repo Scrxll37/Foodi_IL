@@ -198,7 +198,7 @@ class PartnerApplicationController extends Controller
             abort(401);
         }
 
-        $roleVal = $user->role instanceof \BackedEnum ? $user->role->value : (string) ($user->role ?? '');
+        $roleVal = $this->enumToString($user->role);
         $isOwner = (int) $user->id === $driverUserId;
         $isAdmin = $roleVal === 'admin';
 
@@ -463,7 +463,7 @@ class PartnerApplicationController extends Controller
     public function pendingApplications(Request $request): JsonResponse
     {
         $user = $this->resolveUser($request);
-        $roleVal = $user?->role instanceof \BackedEnum ? $user->role->value : (string) ($user?->role ?? '');
+        $roleVal = $this->enumToString($user?->role);
         if (!$user || $roleVal !== 'admin') {
             return response()->json(['success' => false, 'message' => 'Accès refusé'], 403);
         }
@@ -474,11 +474,6 @@ class PartnerApplicationController extends Controller
             ->get()
             ->map(function ($dp) {
                 $uid = (string) $dp->user_id;
-                $vehicleFiles = array_merge(
-                    glob(storage_path('app/private/drivers/documents/vehicle-' . $uid . '-*')) ?: [],
-                    glob(storage_path('app/private/private/drivers/documents/vehicle-' . $uid . '-*')) ?: []
-                );
-                $hasVehiclePhoto = !empty($dp->vehicle_photo_path) || !empty($vehicleFiles);
 
                 return [
                     'id' => (string) $dp->id,
@@ -493,6 +488,7 @@ class PartnerApplicationController extends Controller
                     'vehiclePlate' => $dp->license_plate ?? '',
                     'licenseNumber' => $dp->license_number ?? '',
                     'status' => 'pending',
+                    'approvalStatus' => $dp->approval_status,
                     'appliedDate' => $dp->applied_at ? date('d M Y', strtotime($dp->applied_at)) : 'Récemment',
                     'photoUrl' => '/api/secure/drivers/' . $uid . '/avatar',
                     'documents' => [
@@ -501,7 +497,7 @@ class PartnerApplicationController extends Controller
                         'licensePhotoUrl' => '/api/secure/drivers/' . $uid . '/license',
                         'registrationCardUrl' => '/api/secure/drivers/' . $uid . '/registration',
                         'insuranceUrl' => $dp->insurance_path ? '/api/secure/drivers/' . $uid . '/insurance' : '',
-'vehiclePhotoUrl' => !empty($dp->vehicle_photo_path) ? '/api/secure/drivers/' . $uid . '/vehicle' : '',
+                        'vehiclePhotoUrl' => !empty($dp->vehicle_photo_path) ? '/api/secure/drivers/' . $uid . '/vehicle' : '',
                     ],
                 ];
             });
@@ -556,16 +552,16 @@ class PartnerApplicationController extends Controller
         ]);
     }
 
-    public function updateApplicationStatus(Request $request): JsonResponse
+   public function updateApplicationStatus(Request $request): JsonResponse
     {
         $user = $this->resolveUser($request);
-        $roleVal = $user?->role instanceof \BackedEnum ? $user->role->value : (string) ($user?->role ?? '');
+        $roleVal = $this->enumToString($user?->role);
         if (!$user || $roleVal !== 'admin') {
             return response()->json(['success' => false, 'message' => 'Accès refusé'], 403);
         }
 
         $type = $request->input('type');
-        $id = $request->input('id');
+        $id = $request->input('id') ?? $request->input('driver_id') ?? $request->input('user_id');
         $action = $request->input('status') ?? $request->input('action');
 
         $isApproved = in_array($action, ['active', 'approved'], true);
@@ -581,25 +577,39 @@ class PartnerApplicationController extends Controller
             }
 
             if ($isSuspended) {
+                $profile->approval_status = 'suspended';
                 $profile->is_available = false;
                 $profile->is_online = false;
                 $profile->save();
 
                 return response()->json([
                     'success' => true,
+                    'status' => 'suspended',
+                    'approval_status' => $profile->approval_status,
                     'message' => 'Compte coursier suspendu avec succès',
                 ]);
             }
 
-            $profile->approval_status = $isApproved ? 'approved' : 'rejected';
-            $profile->is_available = $isApproved;
-            $profile->save();
+            $driverRoleValue = $this->enumToString(UserRole::Driver) ?: 'driver';
+            $customerRoleValue = $this->enumToString(UserRole::Customer) ?: 'customer';
+            $nextDbStatus = $isApproved ? 'active' : 'rejected';
+            $nextRole = $isApproved ? $driverRoleValue : $customerRoleValue;
+
+            DB::transaction(function () use ($profile, $isApproved, $nextDbStatus, $nextRole, $user) {
+                $profile->approval_status = $nextDbStatus;
+                $profile->is_available = $isApproved;
+                $profile->approved_at = $isApproved ? now() : null;
+                $profile->approved_by = $isApproved ? $user->id : null;
+                $profile->save();
+
+                if ($profile->user_id) {
+                    User::where('id', $profile->user_id)->update([
+                        'role' => $nextRole,
+                    ]);
+                }
+            });
 
             if ($profile->user_id) {
-                User::where('id', $profile->user_id)->update([
-                    'role' => $isApproved ? UserRole::Driver : UserRole::Customer,
-                ]);
-
                 try {
                     DB::table('notifications')->insert([
                         'id' => (string) Str::uuid(),
@@ -623,6 +633,9 @@ class PartnerApplicationController extends Controller
 
             return response()->json([
                 'success' => true,
+                'status' => $nextDbStatus,
+                'approval_status' => $profile->approval_status,
+                'role' => $nextRole,
                 'message' => $isApproved ? 'Candidature coursier acceptée avec succès' : 'Candidature coursier refusée',
             ]);
         }
@@ -642,33 +655,43 @@ class PartnerApplicationController extends Controller
 
                 return response()->json([
                     'success' => true,
+                    'status' => 'suspended',
+                    'approval_status' => $restaurant->approval_status,
                     'message' => 'Restaurant suspendu avec succès',
                 ]);
             }
 
-            $restaurant->approval_status = $isApproved ? 'approved' : 'rejected';
-            $restaurant->status = $isApproved ? 'active' : 'inactive';
-            $restaurant->save();
+            $managerRoleValue = $this->enumToString(UserRole::RestaurantManager) ?: 'restaurant_manager';
+            $customerRoleValue = $this->enumToString(UserRole::Customer) ?: 'customer';
+            $nextRole = $isApproved ? $managerRoleValue : $customerRoleValue;
+
+            DB::transaction(function () use ($restaurant, $isApproved, $nextRole) {
+                $restaurant->approval_status = $isApproved ? 'approved' : 'rejected';
+                $restaurant->status = $isApproved ? 'active' : 'inactive';
+                $restaurant->save();
+
+                if ($restaurant->created_by) {
+                    User::where('id', $restaurant->created_by)->update([
+                        'role' => $nextRole,
+                    ]);
+
+                    if ($isApproved && Schema::hasTable('restaurant_managers')) {
+                        DB::table('restaurant_managers')->updateOrInsert(
+                            [
+                                'restaurant_id' => $restaurant->id,
+                                'user_id' => $restaurant->created_by,
+                            ],
+                            [
+                                'role' => 'owner',
+                                'updated_at' => now(),
+                                'created_at' => now(),
+                            ]
+                        );
+                    }
+                }
+            });
 
             if ($restaurant->created_by) {
-                User::where('id', $restaurant->created_by)->update([
-                    'role' => $isApproved ? UserRole::RestaurantManager : UserRole::Customer,
-                ]);
-
-                if ($isApproved && Schema::hasTable('restaurant_managers')) {
-                    DB::table('restaurant_managers')->updateOrInsert(
-                        [
-                            'restaurant_id' => $restaurant->id,
-                            'user_id' => $restaurant->created_by,
-                        ],
-                        [
-                            'role' => 'owner',
-                            'updated_at' => now(),
-                            'created_at' => now(),
-                        ]
-                    );
-                }
-
                 try {
                     DB::table('notifications')->insert([
                         'id' => (string) Str::uuid(),
@@ -692,6 +715,9 @@ class PartnerApplicationController extends Controller
 
             return response()->json([
                 'success' => true,
+                'status' => $isApproved ? 'active' : 'rejected',
+                'approval_status' => $restaurant->approval_status,
+                'role' => $nextRole,
                 'message' => $isApproved ? 'Restaurant approuvé et activé avec succès' : 'Restaurant refusé',
             ]);
         }
@@ -705,6 +731,7 @@ class PartnerApplicationController extends Controller
         if (!$user) {
             return response()->json([
                 'success' => true,
+                'userRole' => null,
                 'hasDriverApplication' => false,
                 'driverStatus' => null,
                 'driverData' => null,
@@ -714,11 +741,12 @@ class PartnerApplicationController extends Controller
             ]);
         }
 
-        $driver = DriverProfile::where('user_id', $user->id)->first();
-        $restaurant = Restaurant::where('created_by', $user->id)->first();
+        $driver = DriverProfile::where('user_id', $user->id)->latest('id')->first();
+        $restaurant = Restaurant::where('created_by', $user->id)->latest('id')->first();
 
         return response()->json([
             'success' => true,
+            'userRole' => $this->enumToString($user->role),
             'hasDriverApplication' => (bool) $driver,
             'driverStatus' => $driver ? $driver->approval_status : null,
             'driverData' => $driver ? [
@@ -749,6 +777,14 @@ class PartnerApplicationController extends Controller
                 'cover_image_path' => $restaurant->cover_image_path,
             ] : null,
         ]);
+    }
+
+    private function enumToString(mixed $value): string
+    {
+        if ($value instanceof \BackedEnum) {
+            return (string) $value->value;
+        }
+        return (string) ($value ?? '');
     }
 
     private function resolveUser(Request $request): ?User

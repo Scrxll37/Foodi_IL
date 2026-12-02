@@ -124,6 +124,7 @@ class OrderController extends Controller
             'restaurant',
             'branch',
             'customer',
+            'driver.driverProfile',
             'items.options',
             'items.menuItem',
             'delivery.driver.driverProfile',
@@ -132,6 +133,9 @@ class OrderController extends Controller
         $customerId = $request->query('customer_id');
         $phone = $request->query('phone');
         $email = $request->query('email');
+        $restaurantId = $request->query('restaurant_id');
+        $branchId = $request->query('branch_id');
+        $driverId = $request->query('driver_id');
 
         if ($customerId || $phone || $email) {
             $cleanPhone = $phone ? preg_replace('/[^0-9]/', '', $phone) : '';
@@ -151,8 +155,19 @@ class OrderController extends Controller
                     });
                 }
             });
-        } elseif ($request->user()) {
-            $query->where('customer_id', $request->user()->id);
+        } elseif (
+            $request->user() &&
+            !$restaurantId &&
+            !$branchId &&
+            !$driverId &&
+            !$request->query('available_for_driver')
+        ) {
+            $roleVal = $request->user()->role instanceof \BackedEnum
+                ? $request->user()->role->value
+                : (string) ($request->user()->role ?? '');
+            if ($roleVal === 'client') {
+                $query->where('customer_id', $request->user()->id);
+            }
         }
 
         $restaurantId = $request->query('restaurant_id');
