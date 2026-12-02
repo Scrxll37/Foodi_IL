@@ -21,6 +21,11 @@ import {
 import "../styles/restaurant.css";
 import { HomeHeader } from "../components/HomeHeader";
 import { trackOrder } from "../services/api";
+import {
+  DEFAULT_AVATAR,
+  fetchProtectedAdminImage,
+  revokeAdminBlobUrls
+} from "../utils/adminImageUtils";
 import type { LatLng } from "../types";
 
 const AGADIR_BOUNDS: L.LatLngBoundsExpression = [
@@ -82,6 +87,55 @@ export const OrderTrackingPage: React.FC = () => {
         )
     );
   }, [order]);
+
+  const [courierPhotoBlobUrl, setCourierPhotoBlobUrl] = useState<string | null>(null);
+
+  const rawCourierPhoto = useMemo(() => {
+    if (!order || !hasAssignedCourier) return null;
+    return (
+      order.courierPhoto ??
+      order.courier_photo ??
+      order.driverPhoto ??
+      order.driver_photo ??
+      order.driver?.driverProfile?.avatar_path ??
+      order.driver?.driver_profile?.avatar_path ??
+      order.driver?.avatar_path ??
+      order.driver?.avatar ??
+      null
+    );
+  }, [order, hasAssignedCourier]);
+
+  useEffect(() => {
+    let active = true;
+    let createdBlobUrl: string | null = null;
+
+    if (!rawCourierPhoto) {
+      setCourierPhotoBlobUrl(null);
+      return;
+    }
+
+    fetchProtectedAdminImage(rawCourierPhoto)
+      .then((url) => {
+        if (!active) {
+          if (url) revokeAdminBlobUrls([url]);
+          return;
+        }
+        createdBlobUrl = url;
+        setCourierPhotoBlobUrl(url);
+      })
+      .catch(() => {
+        if (active) {
+          setCourierPhotoBlobUrl(DEFAULT_AVATAR);
+        }
+      });
+
+    return () => {
+      active = false;
+      if (createdBlobUrl) {
+        revokeAdminBlobUrls([createdBlobUrl]);
+      }
+    };
+  }, [rawCourierPhoto]);
 
   const restaurantMilestones = useMemo(() => {
     if (!order) return [];
@@ -842,10 +896,14 @@ export const OrderTrackingPage: React.FC = () => {
           <div className="pt-3 border-t border-[#0B1020]/6 flex items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
               <div className="relative shrink-0">
-                {order.courierPhoto ? (
+                {courierPhotoBlobUrl ? (
                   <img
-                    src={order.courierPhoto}
+                    src={courierPhotoBlobUrl}
                     alt={order.courierName}
+                    onError={(e) => {
+                      e.currentTarget.onerror = null;
+                      e.currentTarget.src = DEFAULT_AVATAR;
+                    }}
                     className="w-10 h-10 rounded-full object-cover border border-[#0B1020]/10"
                   />
                 ) : (

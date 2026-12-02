@@ -1399,8 +1399,10 @@ class OrderController extends Controller
             'courierName' => $driver?->name,
             'courierPhone' => $driver?->phone_number,
             'courierVehicle' => $vehicleLabel ?: null,
-            'courierPhoto' => $driverProfile?->avatar_path ?? '/images/ui/driver-reference.jpg',
-            'courierLat' => (float) ($driverProfile?->current_latitude ?? ($branch ? $branch->latitude - 0.005 : 30.4180)),
+'courierPhoto' => ($driver && $driverProfile?->avatar_path)
+                ? "/api/secure/drivers/{$driver->id}/avatar"
+                : '/images/ui/driver-reference.jpg',
+                            'courierLat' => (float) ($driverProfile?->current_latitude ?? ($branch ? $branch->latitude - 0.005 : 30.4180)),
             'courierLng' => (float) ($driverProfile?->current_longitude ?? ($branch ? $branch->longitude + 0.004 : -9.5580)),
             'shopLat' => (float) ($branch?->latitude ?? 30.4278),
             'shopLng' => (float) ($branch?->longitude ?? -9.5981),

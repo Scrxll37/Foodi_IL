@@ -574,11 +574,7 @@ export const OrdersPage: React.FC = () => {
                         <span className="text-lg font-black text-[#FF5A00] tabular-nums">
                           {ord.total} DH
                         </span>
-                        <span className="text-[11px] text-[#7A8194]">
-                          •{" "}
-                          {ord.paymentLabel ||
-                            (ord.paymentMethod === "cash" ? "Espèces" : "Carte")}
-                        </span>
+                       
                       </div>
 
                       {ord.address && (
