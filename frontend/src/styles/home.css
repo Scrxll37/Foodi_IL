@@ -1,10 +1,3 @@
-.home-root {
-    min-height: 100vh;
-    background-color: #FFFDF9;
-    color: #0F172A;
-    padding-bottom: 90px;
-}
-
 .home-container {
     max-width: 1400px;
     margin-left: auto;
@@ -3511,7 +3504,6 @@
 
 .partner-recruitment-card.driver-card {
     background: linear-gradient(135deg, #EA580C 0%, #C2410C 100%);
-
 }
 
 .partner-recruitment-card.restaurant-card-partner {
@@ -3778,7 +3770,13 @@
 .all-restaurants-page {
     background-color: #FAFAFA;
     min-height: 100vh;
-    padding-bottom: 90px;
+    padding-bottom: 0;
+}
+
+@media (max-width: 639px) {
+    .all-restaurants-page {
+        padding-bottom: 84px;
+    }
 }
 
 .all-restaurants-demand-grid {
@@ -3801,9 +3799,6 @@
         gap: 18px;
     }
 }
-
-
-
 
 :root {
     --fd-brand: #FF5A00;
@@ -3829,8 +3824,15 @@
     color: var(--fd-ink);
     font-family: 'Plus Jakarta Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
     -webkit-font-smoothing: antialiased;
-    padding-bottom: 110px;
+    padding-bottom: 0;
 }
+
+@media (max-width: 639px) {
+    .home-root {
+        padding-bottom: 84px;
+    }
+}
+
 .home-root button,
 .home-root input {
     font-family: inherit;
@@ -3843,6 +3845,7 @@
     padding: 10px 12px 0;
     pointer-events: none;
 }
+
 .hx-bar {
     pointer-events: auto;
     max-width: 1400px;
@@ -3860,16 +3863,19 @@
     box-shadow: 0 0 0 1px var(--fd-line), 0 6px 24px rgba(11, 16, 32, 0.06);
     transition: box-shadow 0.3s var(--fd-ease), background 0.3s var(--fd-ease), height 0.3s var(--fd-ease);
 }
+
 .hx-header.is-scrolled .hx-bar {
     background: rgba(255, 255, 255, 0.92);
     box-shadow: 0 0 0 1px var(--fd-line), 0 12px 36px rgba(11, 16, 32, 0.12);
 }
+
 @media (min-width: 900px) {
     .hx-header { padding: 14px 24px 0; }
     .hx-bar { height: 68px; gap: 14px; padding: 0 12px 0 20px; border-radius: 26px; }
 }
 
 .hx-brand { display: flex; align-items: center; flex-shrink: 0; text-decoration: none; }
+
 .hx-circle-back-btn {
     display: none;
     width: 38px;
@@ -3885,12 +3891,14 @@
     flex-shrink: 0;
     transition: all 0.2s var(--fd-ease);
 }
+
 .hx-circle-back-btn:hover {
     background: var(--fd-brand-50);
     color: var(--fd-brand);
     border-color: rgba(255, 90, 0, 0.25);
     transform: scale(1.05);
 }
+
 @media (max-width: 639px) {
     .hx-bar.has-mobile-back .hx-circle-back-btn {
         display: flex;
@@ -3908,6 +3916,7 @@
         min-width: 58px;
     }
 }
+
 @media (min-width: 640px) {
     .hx-bar.has-mobile-back .hx-circle-back-btn {
         display: flex;
@@ -3919,6 +3928,7 @@
     background: transparent !important;
     border: none !important;
 }
+
 .foodi-pin-container {
     display: flex;
     flex-direction: column;
@@ -3927,6 +3937,7 @@
     pointer-events: none;
     transform: translateY(-20px);
 }
+
 .foodi-pin-tooltip {
     background: #1E232A;
     color: #FFFFFF;
@@ -3939,6 +3950,7 @@
     margin-bottom: 6px;
     letter-spacing: -0.2px;
 }
+
 .foodi-pin-circle {
     width: 44px;
     height: 44px;
@@ -3953,6 +3965,7 @@
     position: relative;
     z-index: 2;
 }
+
 .foodi-pin-point {
     width: 0;
     height: 0;
@@ -3962,6 +3975,7 @@
     margin-top: -2px;
     z-index: 1;
 }
+
 .foodi-map-locate-btn {
     position: absolute;
     bottom: 20px;
@@ -3979,10 +3993,12 @@
     cursor: pointer;
     transition: all 0.2s;
 }
+
 .foodi-map-locate-btn:hover {
     transform: scale(1.06);
     background: #FAF8F5;
 }
+
 .foodi-map-back-btn {
     position: absolute;
     top: 20px;
@@ -4001,11 +4017,13 @@
     text-decoration: none;
     transition: all 0.2s;
 }
+
 .foodi-map-back-btn:hover {
     transform: scale(1.06);
     background: #FFF3EA;
     color: #FF5A00;
 }
+
 .hx-brand-mark { width: 34px; height: 34px; object-fit: contain; border-radius: 10px; display: block; }
 .hx-brand-full { display: none; height: 36px; width: auto; max-width: 130px; object-fit: contain; }
 @media (min-width: 1100px) {
@@ -4014,7 +4032,7 @@
 }
 
 .hx-address {
-    display: none;
+    display: flex;
     align-items: center;
     gap: 10px;
     height: 46px;
@@ -4027,8 +4045,9 @@
     flex-shrink: 0;
     transition: background 0.2s;
 }
+
 .hx-address:hover { background: rgba(11, 16, 32, 0.045); }
-.hx-address { display: flex; }
+
 @media (max-width: 639px) {
     .hx-address {
         height: 38px;
@@ -4065,21 +4084,27 @@
     background: var(--fd-brand-50); color: var(--fd-brand);
     display: grid; place-items: center;
 }
+
 .hx-address-text { display: flex; flex-direction: column; line-height: 1.2; }
+
 .hx-address-eta {
     display: flex; align-items: center; gap: 5px;
     font-size: 11px; font-weight: 700; color: var(--fd-green);
 }
+
 .hx-live-dot {
     width: 6px; height: 6px; border-radius: 50%; background: var(--fd-green);
     box-shadow: 0 0 0 3px rgba(18, 161, 80, 0.18);
     animation: hxPulse 2s infinite ease-in-out;
 }
+
 @keyframes hxPulse { 50% { transform: scale(1.35); opacity: 0.6; } }
+
 .hx-address-name {
     font-size: 13.5px; font-weight: 800; color: var(--fd-ink);
     max-width: 150px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
+
 .hx-address-chevron { color: var(--fd-muted); transition: transform 0.2s; }
 .hx-address:hover .hx-address-chevron { transform: translateY(2px); color: var(--fd-ink); }
 
@@ -4098,19 +4123,25 @@
     text-align: left;
     transition: all 0.25s var(--fd-ease);
 }
+
 @media (min-width: 640px) { .hx-search { display: flex; } }
+
 .hx-search:hover {
     background: #fff;
     border-color: rgba(255, 90, 0, 0.45);
     box-shadow: 0 0 0 4px rgba(255, 90, 0, 0.1);
 }
+
 .hx-search-icon { color: var(--fd-muted); flex-shrink: 0; }
 .hx-search:hover .hx-search-icon { color: var(--fd-brand); }
+
 .hx-search-text {
     flex: 1; min-width: 0; font-size: 14px; font-weight: 500; color: var(--fd-muted);
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
+
 .hx-search-text.has-value { color: var(--fd-ink); font-weight: 700; }
+
 .hx-kbd {
     font: 700 11px/1 'Plus Jakarta Sans', sans-serif;
     color: var(--fd-muted);
@@ -4121,16 +4152,19 @@
     border-radius: 8px;
     display: none;
 }
+
 @media (min-width: 1000px) { .hx-kbd { display: block; } }
 
 .hx-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; flex-shrink: 0; }
 @media (min-width: 640px) { .hx-actions { margin-left: 0; } }
 .hx-hide-mobile { display: none !important; }
 .hx-show-mobile { display: grid; }
+
 @media (min-width: 640px) {
     .hx-hide-mobile { display: grid !important; }
     .hx-show-mobile { display: none !important; }
 }
+
 .hx-auth.hx-hide-mobile { display: none !important; }
 @media (min-width: 900px) { .hx-auth.hx-hide-mobile { display: flex !important; } }
 
@@ -4142,7 +4176,9 @@
     place-items: center; cursor: pointer;
     transition: all 0.2s var(--fd-ease);
 }
+
 .hx-icon-btn:hover { background: var(--fd-brand-50); color: var(--fd-brand); transform: translateY(-1px); }
+
 .hx-notif-dot {
     position: absolute; top: 11px; right: 12px; width: 8px; height: 8px;
     border-radius: 50%; background: var(--fd-brand); border: 2px solid #fff;
@@ -4157,14 +4193,19 @@
     cursor: pointer; font-weight: 800; font-size: 13px;
     transition: all 0.25s var(--fd-ease);
 }
+
 .hx-cart:hover { transform: translateY(-1px); background: rgba(11, 16, 32, 0.09); }
+
 .hx-cart.has-items {
     background: var(--fd-ink); color: #fff;
     box-shadow: 0 8px 22px rgba(11, 16, 32, 0.28);
     padding: 0 16px 0 12px;
 }
+
 .hx-cart.has-items:hover { background: #1b2238; }
+
 .hx-cart-icon { position: relative; display: grid; place-items: center; }
+
 .hx-cart-badge {
     position: absolute; top: -9px; right: -11px;
     min-width: 18px; height: 18px; padding: 0 4px;
@@ -4173,6 +4214,7 @@
     font-size: 10px; font-weight: 800; border: 2px solid var(--fd-ink);
     box-sizing: content-box;
 }
+
 .hx-cart-total { display: none; letter-spacing: -0.2px; }
 @media (min-width: 560px) { .hx-cart-total { display: inline; } }
 
@@ -4183,13 +4225,16 @@
     background: rgba(11, 16, 32, 0.05); color: var(--fd-ink);
     transition: all 0.2s var(--fd-ease);
 }
+
 .hx-account:hover { background: #fff; box-shadow: var(--fd-shadow-1); transform: translateY(-1px); }
+
 .hx-avatar {
     width: 34px; height: 34px; border-radius: 11px;
     background: linear-gradient(135deg, #FF7A1F, #FF4D00);
     color: #fff; font-weight: 800; font-size: 14px;
     display: grid; place-items: center;
 }
+
 .hx-account-text { display: none; flex-direction: column; line-height: 1.1; }
 .hx-account-text small { font-size: 10px; font-weight: 600; color: var(--fd-muted); }
 .hx-account-text strong { font-size: 13px; font-weight: 800; max-width: 80px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -4197,12 +4242,14 @@
 @media (max-width: 899px) { .hx-account { padding: 0 5px; } }
 
 .hx-auth { align-items: center; gap: 6px; }
+
 .hx-login, .hx-signup {
     display: inline-flex; align-items: center; gap: 6px;
     height: 44px; padding: 0 16px; border-radius: 15px;
     font-size: 13px; font-weight: 800; text-decoration: none;
     transition: all 0.2s var(--fd-ease);
 }
+
 .hx-login { color: var(--fd-ink); }
 .hx-login:hover { background: rgba(11, 16, 32, 0.06); }
 .hx-signup { background: var(--fd-brand); color: #fff; box-shadow: 0 8px 20px rgba(255, 90, 0, 0.3); }
@@ -4218,15 +4265,18 @@
     min-height: 340px;
     box-shadow: var(--fd-shadow-2);
 }
+
 @media (min-width: 640px) { .hero-slider-wrap { height: 400px; min-height: 400px; border-radius: 36px; } }
 @media (min-width: 1024px) { .hero-slider-wrap { height: 460px; min-height: 460px; border-radius: 40px; } }
 
 .hero-slide-bg { filter: brightness(0.8) saturate(1.1); }
+
 .hero-slide-overlay {
     background:
         linear-gradient(90deg, rgba(11, 16, 32, 0.88) 0%, rgba(11, 16, 32, 0.55) 38%, rgba(11, 16, 32, 0) 75%),
         linear-gradient(0deg, rgba(11, 16, 32, 0.5) 0%, rgba(11, 16, 32, 0) 45%);
 }
+
 .hero-slide-badge {
     background: rgba(255, 255, 255, 0.16);
     -webkit-backdrop-filter: blur(10px);
@@ -4234,14 +4284,18 @@
     border: 1px solid rgba(255, 255, 255, 0.3);
     box-shadow: none;
 }
+
 .hero-slide-title { letter-spacing: -1.2px; font-weight: 800; }
+
 .hero-order-btn {
     background: #fff; color: var(--fd-ink);
     border-radius: 18px; text-transform: none; letter-spacing: -0.1px; font-weight: 800;
     box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3);
 }
+
 .hero-order-btn:hover { background: var(--fd-brand); color: #fff; }
 .hero-restu-logo-corner { border-radius: 22px; }
+
 .hero-foodi-info-pill,
 .hero-controls-group {
     background: rgba(255, 255, 255, 0.85);
@@ -4256,15 +4310,19 @@
 @media (min-width: 640px) { .section-title-modern { font-size: 28px; } }
 .section-sub-modern { font-weight: 600; color: var(--fd-muted); }
 .section-info-btn { color: var(--fd-muted); }
+
 .slider-control-arrow {
     width: 40px; height: 40px; border-radius: 14px;
     border: 1px solid var(--fd-line); box-shadow: var(--fd-shadow-1);
 }
+
 .slider-control-arrow:hover { background: var(--fd-ink); color: #fff; border-color: var(--fd-ink); }
+
 .section-view-all-link {
     background: var(--fd-ink); color: #fff; border-color: var(--fd-ink);
     padding: 9px 16px; border-radius: 14px;
 }
+
 .section-view-all-link:hover { background: var(--fd-brand); border-color: var(--fd-brand); }
 
 .restaurant-card {
@@ -4273,12 +4331,15 @@
     box-shadow: var(--fd-shadow-1);
     background: var(--fd-surface);
 }
+
 .restaurant-card:hover {
     transform: translateY(-6px);
     border-color: var(--fd-line);
     box-shadow: var(--fd-shadow-2);
 }
+
 .restaurant-card-banner-box { aspect-ratio: 16 / 10; border-radius: 22px 22px 0 0; }
+
 .restaurant-card-logo-carre {
     width: 48px;
     height: 48px;
@@ -4295,6 +4356,7 @@
     justify-content: center;
     box-sizing: border-box;
 }
+
 .restaurant-card-logo-img {
     width: 100% !important;
     height: 100% !important;
@@ -4302,15 +4364,18 @@
     border-radius: inherit !important;
     display: block;
 }
+
 .restaurant-card-fav-btn {
     width: 36px; height: 36px; top: 12px; right: 12px;
     background: #FFFFFF !important;
     border: 1px solid #E2E8F0;
 }
+
 .badge-gratuit-floating {
     top: 12px; left: 12px; border-radius: 10px; padding: 5px 10px;
     background: var(--fd-brand); box-shadow: 0 6px 16px rgba(255, 90, 0, 0.4);
 }
+
 .restaurant-card-body { padding: 14px 16px 16px; }
 .restaurant-card-name { font-size: 16px; font-weight: 800; letter-spacing: -0.3px; }
 .restaurant-card:hover .restaurant-card-name { color: var(--fd-ink); }
@@ -4324,7 +4389,9 @@
     border-radius: 24px; border: 1px solid var(--fd-line);
     box-shadow: var(--fd-shadow-1);
 }
+
 .most-demand-card:hover { border-color: var(--fd-line); box-shadow: var(--fd-shadow-2); }
+
 .most-demand-logo-box {
     width: 68px;
     height: 68px;
@@ -4339,6 +4406,7 @@
     align-items: center;
     justify-content: center;
 }
+
 .most-demand-logo-img {
     width: 100% !important;
     height: 100% !important;
@@ -4346,6 +4414,7 @@
     border-radius: inherit !important;
     display: block;
 }
+
 .most-demand-name { font-weight: 800; }
 .most-demand-badge { background: var(--fd-brand); border-radius: 8px; }
 
@@ -4353,7 +4422,9 @@
     background: linear-gradient(180deg, #FFEFE0 0%, #FFF6EC 100%);
     border-radius: 36px;
 }
+
 .budget-photo-box { border-radius: 24px; box-shadow: var(--fd-shadow-1); }
+
 .budget-photo-logo {
     width: 38px;
     height: 38px;
@@ -4367,6 +4438,7 @@
     align-items: center;
     justify-content: center;
 }
+
 .budget-photo-logo-img {
     width: 100% !important;
     height: 100% !important;
@@ -4374,6 +4446,7 @@
     border-radius: inherit !important;
     display: block;
 }
+
 .budget-dish-name { font-weight: 700; }
 .budget-ctrl-btn { border-radius: 14px; width: 40px; height: 40px; }
 
@@ -4382,6 +4455,7 @@
     background: linear-gradient(120deg, #FF5A00 0%, #FF8A1F 100%);
     box-shadow: 0 20px 50px rgba(255, 90, 0, 0.28);
 }
+
 .foodi-ad-title { letter-spacing: -0.8px; font-weight: 800; }
 .partner-recruitment-card { border-radius: 32px; }
 .partner-recruitment-btn { border-radius: 16px; }
@@ -4415,7 +4489,9 @@
     border-radius: 26px;
     max-width: 380px;
 }
+
 .mobile-nav-btn { border-radius: 20px; color: var(--fd-muted); font-weight: 700; }
+
 .mobile-nav-btn.active {
     background: var(--fd-ink);
     color: #fff;
@@ -4751,6 +4827,7 @@
     background: transparent;
     border: none;
 }
+
 .foodi-pin-bubble {
     width: 36px;
     height: 36px;
@@ -4763,11 +4840,13 @@
     box-shadow: 0 4px 14px rgba(255, 90, 0, 0.45);
     border: 2px solid #FFFFFF;
 }
+
 .foodi-pin-bubble i {
     transform: rotate(45deg);
     color: #FFFFFF;
     font-size: 15px;
 }
+
 .leaflet-container {
     width: 100%;
     height: 100%;
