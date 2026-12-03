@@ -143,6 +143,28 @@ export interface UserAddress {
   isDefault: boolean;
 }
 
+
+
+export interface UserProfile {
+  id?: string | number;
+  name: string;
+  phone: string;
+  email: string;
+  isLoggedIn: boolean;
+  role?: UserRole;
+  restaurantId?: string;
+   branchId?: string;
+  notifyTracking?: boolean;
+  notifyPromos?: boolean;
+  notifyEmail?: boolean;
+  avatar_url?: string;
+  status?: string;
+rating?: number | null;
+  rating_cache?: number | null;
+  total_ratings?: number;
+    ratingCount?: number;
+}
+
 export type UserRole = "client" | "driver" | "restaurant" | "admin";
 export interface UserProfile {
   id?: string | number;

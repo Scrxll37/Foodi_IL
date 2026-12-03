@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { CheckCircle2, Mail, Phone, Lock, KeyRound, Edit3, X, Eye, EyeOff } from "lucide-react";
 import { apiFetch } from "../services/api";
+import { formatDriverRating } from "../utils/routing";
 
 interface DriverProfileTabProps {
   driverFirstName: string;
@@ -13,6 +14,8 @@ interface DriverProfileTabProps {
   vehPlate: string;
   cinNumber: string;
   licenseNumber: string;
+  rating?: number | null;
+  accountStatus?: string;
   emailSuccessToast: string;
   onOpenEmailModal: () => void;
   onOpenPhoneModal?: () => void;
@@ -30,6 +33,8 @@ export const DriverProfileTab: React.FC<DriverProfileTabProps> = ({
   vehPlate,
   cinNumber,
   licenseNumber,
+  rating,
+  accountStatus,
   emailSuccessToast,
   onOpenEmailModal,
   onOpenPhoneModal,
@@ -189,8 +194,8 @@ export const DriverProfileTab: React.FC<DriverProfileTabProps> = ({
 
             <div className="glovo-doc-tile">
               <span className="glovo-field-lbl">Évaluation</span>
-              <strong>5.00 ★</strong>
-              <small>Statut : Actif</small>
+              <strong>{formatDriverRating(rating, 2, "—")}</strong>
+              <small>Statut : {accountStatus || "Actif"}</small>
             </div>
           </div>
         </div>

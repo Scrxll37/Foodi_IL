@@ -64,6 +64,69 @@ export function buildRouteGeometry(points: LatLng[]): RouteGeometry {
   };
 }
 
+
+export function resolveDriverRating(source: unknown): number | null {
+  const visited = new Set<object>();
+
+  const extractFromObj = (obj: Record<string, any>, depth: number): number | null => {
+    if (!obj || typeof obj !== "object" || depth > 4 || visited.has(obj)) {
+      return null;
+    }
+    visited.add(obj);
+
+    const directKeys = [
+      "rating_cache",
+      "ratingCache",
+      "driver_rating",
+      "driverRating",
+      "average_rating",
+      "averageRating",
+      "rating"
+    ];
+
+    for (const key of directKeys) {
+      const val = obj[key];
+      if (val !== null && val !== undefined && val !== "") {
+        const num = typeof val === "number" ? val : Number(String(val).replace(",", ".").trim());
+        if (Number.isFinite(num) && num > 0) {
+          return num;
+        }
+      }
+    }
+
+    const nestedKeys = [
+      "driver_profile",
+      "driverProfile",
+      "profile",
+      "user",
+      "data"
+    ];
+
+    for (const nKey of nestedKeys) {
+      const child = obj[nKey];
+      if (child && typeof child === "object") {
+        const found = extractFromObj(child as Record<string, any>, depth + 1);
+        if (found !== null) return found;
+      }
+    }
+
+    return null;
+  };
+
+  if (!source || typeof source !== "object") return null;
+  return extractFromObj(source as Record<string, any>, 0);
+}
+export function formatDriverRating(
+  rating: number | null | undefined,
+  decimals = 2,
+  emptyLabel = "—"
+): string {
+  if (typeof rating !== "number" || !Number.isFinite(rating) || rating <= 0) {
+    return emptyLabel;
+  }
+  return `${rating.toFixed(decimals)} ★`;
+}
+
 export function getPositionAtDistance(
   route: RouteGeometry,
   dist: number

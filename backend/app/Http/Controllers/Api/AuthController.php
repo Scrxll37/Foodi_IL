@@ -570,7 +570,7 @@ class AuthController extends Controller
 
     public function me(Request $request): JsonResponse
     {
-        $id = $request->query('id') ?? $request->header('X-User-Id');
+        $id = $request->user()?->id ?? $request->query('id') ?? $request->header('X-User-Id');
         $user = $id ? User::find($id) : null;
 
         if (!$user) {
@@ -741,9 +741,6 @@ class AuthController extends Controller
         return null;
     }
 
-    /**
-     * Risk score (0 = trusted, >= 50 = require email OTP verification)
-     */
     private function calculateLoginRiskScore(Request $request, User $user): array
     {
         $score = 0;
@@ -810,12 +807,26 @@ class AuthController extends Controller
             }
         }
 
+        $role = $this->formatFrontendRole($user->role);
+        $driverRating = null;
+        $driverTotalRatings = 0;
+
+        if ($role === 'driver') {
+            $driverProfile = DriverProfile::where('user_id', $user->id)->first();
+            if ($driverProfile) {
+                $driverRating = $driverProfile->rating_cache !== null
+                    ? (float) $driverProfile->rating_cache
+                    : null;
+                $driverTotalRatings = (int) ($driverProfile->total_ratings ?? 0);
+            }
+        }
+
         return [
             'id'             => (string) $user->id,
             'name'           => $user->name,
             'email'          => $user->email,
             'phone'          => $user->phone_number,
-            'role'           => $this->formatFrontendRole($user->role),
+            'role'           => $role,
             'status'         => $user->status instanceof \BackedEnum ? $user->status->value : (string) $user->status,
             'avatar_url'     => $user->avatar_url,
             'hasAddress'     => $hasAddress,
@@ -824,6 +835,9 @@ class AuthController extends Controller
             'branchId'       => $branchId,
             'branch_id'      => $branchId,
             'restaurantSlug' => $restaurantSlug,
+            'rating'         => $driverRating,
+            'rating_cache'   => $driverRating,
+            'total_ratings'  => $driverTotalRatings,
             'isLoggedIn'     => true,
         ];
     }

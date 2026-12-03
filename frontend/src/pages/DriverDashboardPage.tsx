@@ -12,14 +12,13 @@ import {
 } from "lucide-react";
 import { OrderRecord, DeliveryHistoryItem } from "../types";
 import { apiFetch, getAuthToken } from "../services/api";
-import { LatLng } from "../utils/routing";
+import { LatLng, resolveDriverRating, formatDriverRating } from "../utils/routing";
 import { AGADIR_DRIVER_CENTER } from "../utils/agadir";
 import { EmailChangeModal, PhoneChangeModal } from "../components/AccountSecurityModals";
 import { useApp } from "../context/AppContext";
 import { DriverMapStage } from "../components/DriverMapStage";
 import { DriverOffersModal } from "../components/DriverOffersModal";
 import { DriverDeliveriesTab } from "../components/DriverDeliveriesTab";
-
 import { DriverProfileTab } from "../components/DriverProfileTab";
 // @ts-ignore
 import "../styles/driver.css";
@@ -146,6 +145,9 @@ export const DriverDashboardPage: React.FC = () => {
     "granted" | "prompt" | "denied" | "unknown"
   >("unknown");
   const [serverSyncOk, setServerSyncOk] = useState(false);
+  const [driverRating, setDriverRating] = useState<number | null>(() =>
+    resolveDriverRating(user)
+  );
 
   const latestLocationRef = useRef<LatLng>(driverLocation);
   const lastSentLocationRef = useRef<LatLng | null>(null);
@@ -154,12 +156,27 @@ export const DriverDashboardPage: React.FC = () => {
   useEffect(() => {
     const localId = resolveUserId(user);
     if (localId) setVerifiedUserId(localId);
+    const resolvedRating = resolveDriverRating(user);
+    if (resolvedRating !== null) setDriverRating(resolvedRating);
   }, [user]);
 
   const getDriverUserId = useCallback(
     () => verifiedUserId || resolveUserId(user),
     [verifiedUserId, user]
   );
+
+  useEffect(() => {
+    const uid = getDriverUserId();
+    if (!uid) return;
+    apiFetch<any>(`/auth/me?id=${uid}`)
+      .then((res) => {
+        const resolvedRating = resolveDriverRating(res?.user ?? res);
+        if (resolvedRating !== null) {
+          setDriverRating(resolvedRating);
+        }
+      })
+      .catch(() => {});
+  }, [getDriverUserId]);
 
   const initialSavedOrder: DriverOrder | null = useMemo(() => {
     try {
@@ -925,7 +942,9 @@ export const DriverDashboardPage: React.FC = () => {
             <div className="glovo-avatar-circle">{driverFirstName.slice(0, 1).toUpperCase()}</div>
             <div className="glovo-courier-card-text">
               <div className="glovo-courier-card-name">{courierFullName}</div>
-              <div className="glovo-courier-card-meta">5.00 ★ • Yamaha NMAX</div>
+              <div className="glovo-courier-card-meta">
+                {formatDriverRating(driverRating, 2, "Nouveau")} • Yamaha NMAX
+              </div>
             </div>
           </div>
 
@@ -1079,6 +1098,8 @@ export const DriverDashboardPage: React.FC = () => {
             vehPlate="48291-A-33"
             cinNumber="J548291"
             licenseNumber="08/392817"
+            rating={driverRating}
+            accountStatus={user?.status}
             emailSuccessToast={emailSuccessToast}
             onOpenEmailModal={() => setIsEmailModalOpen(true)}
             onOpenPhoneModal={() => setIsPhoneModalOpen(true)}
@@ -1108,7 +1129,9 @@ export const DriverDashboardPage: React.FC = () => {
                 <div className="glovo-avatar-circle">{driverFirstName.slice(0, 1).toUpperCase()}</div>
                 <div>
                   <div className="glovo-courier-card-name">{courierFullName}</div>
-                  <div className="glovo-courier-card-meta">Coursier Foodi • 5.0 ★</div>
+                  <div className="glovo-courier-card-meta">
+                    Coursier Foodi • {formatDriverRating(driverRating, 1, "Nouveau")}
+                  </div>
                 </div>
               </div>
 

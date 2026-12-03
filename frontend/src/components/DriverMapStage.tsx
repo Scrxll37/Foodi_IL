@@ -12,7 +12,7 @@ import {
   ChevronRight,
   Power
 } from "lucide-react";
-import { fetchRoadRoute, buildRouteGeometry, LatLng } from "../utils/routing";
+import { fetchRoadRoute, buildRouteGeometry, LatLng, formatDriverRating } from "../utils/routing";
 
 interface DriverMapStageProps {
   driverState: string;
@@ -29,6 +29,7 @@ interface DriverMapStageProps {
   setRouteDistance: (v: string) => void;
   setRouteDuration: (v: string) => void;
   todayStats: { earnings: number; count: number };
+  driverRating?: number | null;
   serverSyncOk: boolean;
   onlineMinutes: number;
   pickupCodeInput: string;
@@ -88,6 +89,7 @@ export const DriverMapStage: React.FC<DriverMapStageProps> = ({
   setRouteDistance,
   setRouteDuration,
   todayStats,
+  driverRating,
   serverSyncOk,
   onlineMinutes,
   pickupCodeInput,
@@ -342,7 +344,7 @@ export const DriverMapStage: React.FC<DriverMapStageProps> = ({
                 </div>
                 <div className="glovo-mini-kpi-sep" />
                 <div className="glovo-mini-kpi">
-                  <strong>5.0 ★</strong>
+                  <strong>{formatDriverRating(driverRating, 1, "Nouveau")}</strong>
                   <span>Note</span>
                 </div>
               </div>
