@@ -3,7 +3,6 @@
 namespace App\Http\Middleware;
 
 use App\Enums\UserRole;
-use App\Models\User;
 use Closure;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -12,8 +11,8 @@ class EnsureUserHasRole
 {
     public function handle(Request $request, Closure $next, string ...$roles): Response
     {
-        $user = $this->resolveUser($request);
-        if (!$user) {
+        $user = $request->user();
+        if (! $user) {
             return response()->json([
                 'success' => false,
                 'message' => 'Authentification requise.',
@@ -25,7 +24,7 @@ class EnsureUserHasRole
         $normalizedRole = $this->normalizeRole($user->role);
         $allowed = array_map(fn (string $r) => $this->normalizeRole($r), $roles);
 
-        if (!in_array($normalizedRole, $allowed, true)) {
+        if (! in_array($normalizedRole, $allowed, true)) {
             return response()->json([
                 'success' => false,
                 'message' => 'Accès refusé pour ce rôle.',
@@ -33,34 +32,6 @@ class EnsureUserHasRole
         }
 
         return $next($request);
-    }
-
-    private function resolveUser(Request $request): ?User
-    {
-        if ($request->user()) {
-            return $request->user();
-        }
-
-        $id = $request->header('X-User-Id')
-            ?? $request->input('user_id')
-            ?? $request->query('user_id');
-
-        if (!empty($id) && is_numeric($id)) {
-            $user = User::find((int) $id);
-            if ($user) {
-                return $user;
-            }
-        }
-
-        $rawCookie = $request->cookie('foodi_session');
-        if ($rawCookie) {
-            $decoded = json_decode(urldecode($rawCookie), true);
-            if (!empty($decoded['id']) && is_numeric($decoded['id'])) {
-                return User::find((int) $decoded['id']);
-            }
-        }
-
-        return null;
     }
 
     private function normalizeRole(mixed $role): string

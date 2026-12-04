@@ -21,32 +21,36 @@ class DriverDispatchController extends Controller
     private function pendingDir(): string
     {
         $dir = storage_path('app/pending_orders');
-        if (!is_dir($dir)) {
+        if (! is_dir($dir)) {
             @mkdir($dir, 0775, true);
         }
+
         return $dir;
     }
 
     private function listPendingOrders(): array
     {
-        $files = glob($this->pendingDir() . DIRECTORY_SEPARATOR . '*.json') ?: [];
+        $files = glob($this->pendingDir().DIRECTORY_SEPARATOR.'*.json') ?: [];
         $list = [];
         $now = time();
 
         foreach ($files as $file) {
             $data = json_decode((string) @file_get_contents($file), true);
-            if (!is_array($data)) {
+            if (! is_array($data)) {
                 @unlink($file);
+
                 continue;
             }
-            if (!empty($data['expiresAt']) && $now > (int) $data['expiresAt']) {
+            if (! empty($data['expiresAt']) && $now > (int) $data['expiresAt']) {
                 @unlink($file);
+
                 continue;
             }
             $list[] = $data;
         }
 
         usort($list, fn ($a, $b) => ($a['createdAt'] ?? 0) <=> ($b['createdAt'] ?? 0));
+
         return $list;
     }
 
@@ -56,7 +60,7 @@ class DriverDispatchController extends Controller
         if ($token === '') {
             return;
         }
-        $path = $this->pendingDir() . DIRECTORY_SEPARATOR . $token . '.json';
+        $path = $this->pendingDir().DIRECTORY_SEPARATOR.$token.'.json';
         @file_put_contents($path, json_encode($record, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT));
     }
 
@@ -66,7 +70,7 @@ class DriverDispatchController extends Controller
         if ($safe === '') {
             return;
         }
-        $path = $this->pendingDir() . DIRECTORY_SEPARATOR . $safe . '.json';
+        $path = $this->pendingDir().DIRECTORY_SEPARATOR.$safe.'.json';
         if (is_file($path)) {
             @unlink($path);
         }
@@ -91,7 +95,7 @@ class DriverDispatchController extends Controller
     public function updateLocation(Request $request): JsonResponse
     {
         $userId = $this->resolveDriverUserId($request);
-        if (!$userId) {
+        if (! $userId) {
             return response()->json(['success' => false, 'message' => 'Non authentifié'], 401);
         }
 
@@ -114,7 +118,7 @@ class DriverDispatchController extends Controller
             'current_latitude' => (float) $lat,
             'current_longitude' => (float) $lng,
             'is_online' => true,
-            'is_available' => !$hasActiveOrder,
+            'is_available' => ! $hasActiveOrder,
             'last_location_at' => now(),
         ]);
 
@@ -124,7 +128,7 @@ class DriverDispatchController extends Controller
     public function pollOffers(Request $request): JsonResponse
     {
         $userId = $this->resolveDriverUserId($request);
-        if (!$userId) {
+        if (! $userId) {
             return response()->json(['success' => false, 'message' => 'Non authentifié'], 401);
         }
 
@@ -141,14 +145,14 @@ class DriverDispatchController extends Controller
             ->first();
 
         $offeredOrder = null;
-        if (!$activeOrder) {
+        if (! $activeOrder) {
             $driverProfile = DriverProfile::where('user_id', $userId)->first();
             $dLat = (float) ($driverProfile?->current_latitude ?? 30.4278);
             $dLng = (float) ($driverProfile?->current_longitude ?? -9.5981);
 
             foreach ($this->listPendingOrders() as $p) {
                 $rawStatus = (string) ($p['rawStatus'] ?? '');
-                if (!in_array($rawStatus, ['accepted', 'preparing', 'ready_for_pickup'], true)) {
+                if (! in_array($rawStatus, ['accepted', 'preparing', 'ready_for_pickup'], true)) {
                     continue;
                 }
                 if ((int) ($p['offered_driver_id'] ?? 0) !== $userId) {
@@ -165,7 +169,7 @@ class DriverDispatchController extends Controller
                 break;
             }
 
-            if (!$offeredOrder) {
+            if (! $offeredOrder) {
                 $offer = Order::with(['restaurant', 'branch', 'items'])
                     ->whereNull('driver_id')
                     ->where('offered_driver_id', $userId)
@@ -198,7 +202,7 @@ class DriverDispatchController extends Controller
     public function acceptOffer(Request $request, $id): JsonResponse
     {
         $userId = $this->resolveDriverUserId($request);
-        if (!$userId) {
+        if (! $userId) {
             return response()->json(['success' => false, 'message' => 'Non authentifié'], 401);
         }
 
@@ -243,24 +247,24 @@ class DriverDispatchController extends Controller
         }
 
         $updated = Order::where(function ($q) use ($id) {
-                $q->where('order_number', (string) $id);
-                if (is_numeric($id)) {
-                    $q->orWhere('id', (int) $id);
-                }
-            })
+            $q->where('order_number', (string) $id);
+            if (is_numeric($id)) {
+                $q->orWhere('id', (int) $id);
+            }
+        })
             ->whereNull('driver_id')
             ->whereIn('status', [
-                OrderStatus::Accepted->value,
-                OrderStatus::Preparing->value,
-                OrderStatus::ReadyForPickup->value,
-            ])
+            OrderStatus::Accepted->value,
+            OrderStatus::Preparing->value,
+            OrderStatus::ReadyForPickup->value,
+        ])
             ->update([
-                'driver_id' => $userId,
-                'offered_driver_id' => null,
-                'delivery_status' => 'courier_assigned',
-            ]);
+            'driver_id' => $userId,
+            'offered_driver_id' => null,
+            'delivery_status' => 'courier_assigned',
+        ]);
 
-        if (!$updated) {
+        if (! $updated) {
             return response()->json([
                 'success' => false,
                 'message' => 'Cette commande a déjà été acceptée par un autre livreur ou a expiré.',
@@ -307,16 +311,17 @@ class DriverDispatchController extends Controller
                     $this->writePendingOrder($p);
                     $this->runDispatchWaves();
                 }
+
                 return response()->json(['success' => true]);
             }
         }
 
         $order = Order::where(function ($q) use ($id) {
-                $q->where('order_number', (string) $id);
-                if (is_numeric($id)) {
-                    $q->orWhere('id', (int) $id);
-                }
-            })
+            $q->where('order_number', (string) $id);
+            if (is_numeric($id)) {
+                $q->orWhere('id', (int) $id);
+            }
+        })
             ->whereNull('driver_id')
             ->where('offered_driver_id', $userId)
             ->first();
@@ -335,7 +340,7 @@ class DriverDispatchController extends Controller
         $userId = $this->resolveDriverUserId($request);
         $order = $this->findAssignedDriverOrder($id, $userId);
 
-        if (!$order) {
+        if (! $order) {
             return response()->json(['success' => false, 'message' => 'Commande introuvable'], 404);
         }
 
@@ -359,7 +364,7 @@ class DriverDispatchController extends Controller
         $userId = $this->resolveDriverUserId($request);
         $order = $this->findAssignedDriverOrder($id, $userId);
 
-        if (!$order) {
+        if (! $order) {
             return response()->json(['success' => false, 'message' => 'Commande introuvable'], 404);
         }
 
@@ -377,7 +382,7 @@ class DriverDispatchController extends Controller
         $order->status = OrderStatus::ReadyForPickup;
         $order->delivery_status = 'picked_up';
         $order->picked_up_at = now();
-        if (!$order->driver_arrived_at) {
+        if (! $order->driver_arrived_at) {
             $order->driver_arrived_at = now();
         }
         $order->save();
@@ -399,7 +404,7 @@ class DriverDispatchController extends Controller
         $userId = $this->resolveDriverUserId($request);
         $order = $this->findAssignedDriverOrder($id, $userId);
 
-        if (!$order) {
+        if (! $order) {
             return response()->json(['success' => false, 'message' => 'Commande introuvable'], 404);
         }
 
@@ -432,7 +437,7 @@ class DriverDispatchController extends Controller
             }
 
             $restaurantId = (int) ($pending['restaurantId'] ?? 0);
-            $branchId = !empty($pending['branchId']) ? (int) $pending['branchId'] : null;
+            $branchId = ! empty($pending['branchId']) ? (int) $pending['branchId'] : null;
             $customerId = (int) ($pending['customerId'] ?? 0);
             $pickupPin = (string) ($pending['pickupVerificationCode'] ?? str_pad((string) mt_rand(0, 9999), 4, '0', STR_PAD_LEFT));
 
@@ -461,7 +466,7 @@ class DriverDispatchController extends Controller
                 'delivery_city' => 'Agadir',
                 'delivery_latitude' => (float) ($pending['lat'] ?? 30.4278),
                 'delivery_longitude' => (float) ($pending['lng'] ?? -9.5981),
-                'delivery_notes' => !empty($pending['instructions']) ? $pending['instructions'] : null,
+                'delivery_notes' => ! empty($pending['instructions']) ? $pending['instructions'] : null,
                 'pickup_code' => $pickupPin,
                 'pickup_verification_code' => $pickupPin,
                 'cooking_time_minutes' => (int) ($pending['cookingTime'] ?? 15),
@@ -487,7 +492,7 @@ class DriverDispatchController extends Controller
                     'created_at' => now(),
                 ]);
 
-                if (!empty($item['selectedOptions']) && is_array($item['selectedOptions'])) {
+                if (! empty($item['selectedOptions']) && is_array($item['selectedOptions'])) {
                     foreach ($item['selectedOptions'] as $optionName => $optionVal) {
                         OrderItemOption::create([
                             'order_item_id' => $orderItem->id,
@@ -496,7 +501,7 @@ class DriverDispatchController extends Controller
                             'price_modifier' => 0.0,
                         ]);
                     }
-                } elseif (!empty($item['options']) && is_string($item['options'])) {
+                } elseif (! empty($item['options']) && is_string($item['options'])) {
                     OrderItemOption::create([
                         'order_item_id' => $orderItem->id,
                         'option_name' => 'Choix',
@@ -569,18 +574,18 @@ class DriverDispatchController extends Controller
         }
 
         foreach ($this->listPendingOrders() as $p) {
-            if (!in_array((string) ($p['rawStatus'] ?? ''), ['accepted', 'preparing', 'ready_for_pickup'], true)) {
+            if (! in_array((string) ($p['rawStatus'] ?? ''), ['accepted', 'preparing', 'ready_for_pickup'], true)) {
                 continue;
             }
 
             $offeredId = (int) ($p['offered_driver_id'] ?? 0);
             $sentAt = (int) ($p['offer_sent_at'] ?? 0);
-            $needsNextWave = !$offeredId
-                || !$sentAt
+            $needsNextWave = ! $offeredId
+                || ! $sentAt
                 || (time() - $sentAt) >= 10
-                || !$freeDrivers->contains('user_id', $offeredId);
+                || ! $freeDrivers->contains('user_id', $offeredId);
 
-            if (!$needsNextWave) {
+            if (! $needsNextWave) {
                 continue;
             }
 
@@ -619,7 +624,7 @@ class DriverDispatchController extends Controller
                     'notifiable_id' => $chosenDriver->user_id,
                     'data' => json_encode([
                         'title' => "Nouvelle course ({$dist} km)",
-                        'message' => "Commande #{$p['id']} chez " . ($p['shopBranchName'] ?? $p['restaurantName'] ?? 'Restaurant'),
+                        'message' => "Commande #{$p['id']} chez ".($p['shopBranchName'] ?? $p['restaurantName'] ?? 'Restaurant'),
                         'order_token' => $p['token'],
                         'type' => 'delivery_offer',
                     ]),
@@ -642,12 +647,12 @@ class DriverDispatchController extends Controller
             ->get();
 
         foreach ($unassignedOrders as $order) {
-            $needsNextWave = !$order->offered_driver_id
-                || !$order->offer_sent_at
+            $needsNextWave = ! $order->offered_driver_id
+                || ! $order->offer_sent_at
                 || now()->diffInSeconds($order->offer_sent_at) >= 10
-                || !$freeDrivers->contains('user_id', (int) $order->offered_driver_id);
+                || ! $freeDrivers->contains('user_id', (int) $order->offered_driver_id);
 
-            if (!$needsNextWave) {
+            if (! $needsNextWave) {
                 continue;
             }
 
@@ -717,6 +722,7 @@ class DriverDispatchController extends Controller
         if ($order->restaurant && $order->restaurant->latitude && $order->restaurant->longitude) {
             return [(float) $order->restaurant->latitude, (float) $order->restaurant->longitude];
         }
+
         return [30.4278, -9.5981];
     }
 
@@ -729,6 +735,7 @@ class DriverDispatchController extends Controller
             + cos(deg2rad($lat1)) * cos(deg2rad($lat2))
             * sin($dLon / 2) * sin($dLon / 2);
         $c = 2 * atan2(sqrt($a), sqrt(1 - $a));
+
         return $earthRadius * $c;
     }
 
@@ -777,10 +784,6 @@ class DriverDispatchController extends Controller
 
     private function resolveDriverUserId(Request $request): ?int
     {
-        if ($request->user()) {
-            return (int) $request->user()->id;
-        }
-        $id = $request->input('user_id') ?? $request->query('user_id') ?? $request->header('X-User-Id');
-        return is_numeric($id) ? (int) $id : null;
+        return $request->user()?->id ? (int) $request->user()->id : null;
     }
 }

@@ -14,7 +14,7 @@ class CustomerAddressController extends Controller
     public function index(Request $request): JsonResponse
     {
         $user = $this->resolveUser($request);
-        if (!$user) {
+        if (! $user) {
             return response()->json([
                 'status' => 'success',
                 'data' => [],
@@ -38,7 +38,7 @@ class CustomerAddressController extends Controller
         $validated = $request->validated();
 
         $user = $this->resolveUser($request);
-        if (!$user) {
+        if (! $user) {
             return response()->json([
                 'status' => 'error',
                 'message' => 'Utilisateur non authentifié.',
@@ -46,19 +46,19 @@ class CustomerAddressController extends Controller
         }
 
         $userId = $user->id;
-        $isDefault = !empty($validated['isDefault']) || $request->input('isDefault') === true;
+        $isDefault = ! empty($validated['isDefault']) || $request->input('isDefault') === true;
 
         $id = $request->input('id');
         $address = null;
 
-        if (!empty($id) && is_numeric($id)) {
+        if (! empty($id) && is_numeric($id)) {
             $address = CustomerAddress::where('id', (int) $id)
                 ->where('user_id', $userId)
                 ->first();
         }
 
         // Look up existing default BEFORE resetting is_default flags
-        if (!$address && $isDefault) {
+        if (! $address && $isDefault) {
             $address = CustomerAddress::where('user_id', $userId)
                 ->where('is_default', true)
                 ->first();
@@ -111,38 +111,7 @@ class CustomerAddressController extends Controller
 
     private function resolveUser(Request $request): ?User
     {
-        if ($request->user()) {
-            return $request->user();
-        }
-
-        $id = $request->input('user_id')
-            ?? $request->query('user_id')
-            ?? $request->header('X-User-Id');
-
-        if (!empty($id) && is_numeric($id)) {
-            $user = User::find((int) $id);
-            if ($user) return $user;
-        }
-
-        $email = $request->input('email') ?? $request->query('email');
-        if (!empty($email)) {
-            $user = User::where('email', strtolower(trim($email)))->first();
-            if ($user) return $user;
-        }
-
-        // Fallback: parse foodi_session cookie set by frontend
-        $rawCookie = $request->cookie('foodi_session');
-        if ($rawCookie) {
-            $decoded = json_decode(urldecode($rawCookie), true);
-            if (!empty($decoded['id']) && is_numeric($decoded['id'])) {
-                return User::find((int) $decoded['id']);
-            }
-            if (!empty($decoded['email'])) {
-                return User::where('email', strtolower(trim($decoded['email'])))->first();
-            }
-        }
-
-        return null;
+        return $request->user();
     }
 
     private function formatAddress(CustomerAddress $a): array

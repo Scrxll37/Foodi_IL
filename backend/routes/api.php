@@ -34,8 +34,9 @@ Route::post('/auth/verify-otp', [AuthController::class, 'verifyEmailOtp'])->midd
 Route::post('/auth/forgot-password', [AuthController::class, 'sendPasswordResetLink'])->middleware('throttle:forgot-password');
 Route::post('/auth/reset-password', [AuthController::class, 'resetPasswordWithToken'])->middleware('throttle:sensitive-submit');
 
-Route::middleware('role:client,driver,restaurant,admin')->group(function () {
+Route::middleware(['auth:sanctum', 'role:client,driver,restaurant,admin'])->group(function () {
     Route::get('/auth/me', [AuthController::class, 'me']);
+    Route::post('/auth/logout', [AuthController::class, 'logout']);
     Route::post('/auth/profile', [AuthController::class, 'updateProfile']);
     Route::post('/auth/change-password', [AuthController::class, 'changePassword'])->middleware('throttle:sensitive-submit');
     Route::get('/notifications', [NotificationController::class, 'index']);
@@ -47,7 +48,7 @@ Route::middleware('role:client,driver,restaurant,admin')->group(function () {
         ->whereIn('fileType', ['avatar', 'cin', 'cin_back', 'license', 'registration', 'insurance', 'vehicle']);
 });
 
-Route::middleware('role:client')->group(function () {
+Route::middleware(['auth:sanctum', 'role:client'])->group(function () {
     Route::get('/customer/addresses', [CustomerAddressController::class, 'index']);
     Route::post('/customer/addresses', [CustomerAddressController::class, 'store']);
     Route::post('/orders', [OrderController::class, 'store'])->middleware('throttle:sensitive-submit');
@@ -61,15 +62,15 @@ Route::middleware('role:client')->group(function () {
     Route::post('/partners/restaurant-apply', [PartnerApplicationController::class, 'applyRestaurant'])->middleware('throttle:sensitive-submit');
 });
 
-Route::middleware('role:client,driver,admin')->group(function () {
+Route::middleware(['auth:sanctum', 'role:client,driver,admin'])->group(function () {
     Route::post('/driver/reports/application-pdf', [PartnerApplicationController::class, 'exportDriverApplicationPdf']);
 });
 
-Route::middleware('role:client,restaurant,admin')->group(function () {
+Route::middleware(['auth:sanctum', 'role:client,restaurant,admin'])->group(function () {
     Route::post('/restaurant/reports/application-pdf', [RestaurantReportController::class, 'exportApplicationPdf']);
 });
 
-Route::middleware('role:driver')->group(function () {
+Route::middleware(['auth:sanctum', 'role:driver'])->group(function () {
     Route::post('/driver/location', [DriverDispatchController::class, 'updateLocation']);
     Route::get('/driver/offers', [DriverDispatchController::class, 'pollOffers']);
     Route::post('/driver/offers/{id}/accept', [DriverDispatchController::class, 'acceptOffer']);
@@ -81,12 +82,12 @@ Route::middleware('role:driver')->group(function () {
     Route::get('/driver/statement-pdf', [DriverPdfController::class, 'downloadStatement']);
 });
 
-Route::middleware('role:driver,restaurant,admin')->group(function () {
+Route::middleware(['auth:sanctum', 'role:driver,restaurant,admin'])->group(function () {
     Route::post('/orders/update', [OrderController::class, 'updateStatus']);
     Route::post('/restaurant/reports/receipt-pdf', [RestaurantReportController::class, 'exportReceiptPdf']);
 });
 
-Route::middleware('role:restaurant,admin')->group(function () {
+Route::middleware(['auth:sanctum', 'role:restaurant,admin'])->group(function () {
     Route::post('/restaurants/update', [RestaurantController::class, 'update']);
     Route::match(['post', 'put', 'patch'], '/restaurants/{id}', [RestaurantController::class, 'update']);
     Route::post('/restaurant/reports/statistics-pdf', [RestaurantReportController::class, 'exportStatisticsPdf']);
@@ -94,7 +95,7 @@ Route::middleware('role:restaurant,admin')->group(function () {
     Route::post('/orders/pending-request/{requestId}/respond', [OrderController::class, 'respondPendingRequest']);
 });
 
-Route::middleware('role:admin')->group(function () {
+Route::middleware(['auth:sanctum', 'role:admin'])->group(function () {
     Route::get('/admin/pending-applications', [PartnerApplicationController::class, 'pendingApplications']);
     Route::post('/admin/approve-application', [PartnerApplicationController::class, 'updateApplicationStatus']);
     Route::get('/admin/users', [AdminUserController::class, 'index']);

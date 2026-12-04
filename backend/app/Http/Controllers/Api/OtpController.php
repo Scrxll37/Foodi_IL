@@ -20,14 +20,14 @@ class OtpController extends Controller
         $isEmailChange = $request->filled('new_email') || $request->input('type') === 'email_change';
         $targetEmail = strtolower(trim($request->input('new_email') ?? $request->input('email', '')));
 
-        if (!$targetEmail) {
+        if (! $targetEmail) {
             return response()->json(['success' => false, 'message' => 'Adresse e-mail requise.'], 422);
         }
 
         // Prevent using an email already taken by another user
         if ($isEmailChange) {
             $exists = User::where('email', $targetEmail)
-                ->when($request->filled('user_id'), fn ($q) => $q->where('id', '!=', $request->input('user_id')))
+                ->when($request->user(), fn ($q) => $q->where('id', '!=', $request->user()->id))
                 ->exists();
 
             if ($exists) {
@@ -39,7 +39,7 @@ class OtpController extends Controller
         }
 
         // 30-second cooldown per email
-        $cooldownKey = 'otp_cooldown_' . sha1($targetEmail);
+        $cooldownKey = 'otp_cooldown_'.sha1($targetEmail);
         if (Cache::has($cooldownKey)) {
             return response()->json([
                 'success' => false,
@@ -48,31 +48,32 @@ class OtpController extends Controller
         }
 
         // Resolve recipient display name
-        $user = $request->filled('user_id') ? User::find($request->input('user_id')) : null;
+        $user = $request->user();
         $recipientName = trim($request->input('name') ?? ($user?->name ?: 'Client Foodi'));
 
         $code = (string) random_int(100000, 999999);
-        $cacheKey = 'otp_code_' . sha1($targetEmail);
+        $cacheKey = 'otp_code_'.sha1($targetEmail);
 
         Cache::put($cacheKey, [
-            'code'     => $code,
+            'code' => $code,
             'attempts' => 0,
         ], now()->addMinutes(10));
 
         Cache::put($cooldownKey, true, now()->addSeconds(30));
 
         // Call the matching method on your EmailSender class
-        $mailer = new \EmailSender();
+        $mailer = new \EmailSender;
         $type = $request->input('type', $isEmailChange ? 'email_change' : 'register');
 
         $sent = match ($type) {
             'email_change' => $mailer->sendEmailChangeVerificationEmail($targetEmail, $recipientName, $code),
-            'login'        => $mailer->sendLoginVerificationEmail($targetEmail, $recipientName, $code),
-            default        => $mailer->sendVerificationEmail($targetEmail, $recipientName, $code),
+            'login' => $mailer->sendLoginVerificationEmail($targetEmail, $recipientName, $code),
+            default => $mailer->sendVerificationEmail($targetEmail, $recipientName, $code),
         };
 
-        if (!$sent) {
+        if (! $sent) {
             Cache::forget($cooldownKey);
+
             return response()->json([
                 'success' => false,
                 'message' => "Échec de l'envoi de l'e-mail. Vérifiez votre configuration SMTP.",
@@ -90,10 +91,10 @@ class OtpController extends Controller
         $request->validated();
 
         $targetEmail = strtolower(trim($request->input('new_email') ?? $request->input('email', '')));
-        $cacheKey = 'otp_code_' . sha1($targetEmail);
+        $cacheKey = 'otp_code_'.sha1($targetEmail);
         $record = Cache::get($cacheKey);
 
-        if (!$record) {
+        if (! $record) {
             return response()->json([
                 'success' => false,
                 'message' => 'Code expiré ou introuvable. Veuillez en demander un nouveau.',
@@ -102,6 +103,7 @@ class OtpController extends Controller
 
         if (($record['attempts'] ?? 0) >= 5) {
             Cache::forget($cacheKey);
+
             return response()->json([
                 'success' => false,
                 'message' => 'Trop de tentatives échouées. Demandez un nouveau code.',
@@ -121,7 +123,7 @@ class OtpController extends Controller
         Cache::forget($cacheKey);
 
         if ($request->filled('user_id') && $request->filled('new_email')) {
-            $user = User::find($request->input('user_id'));
+            $user = $request->user();
             if ($user) {
                 $user->email = $targetEmail;
                 $user->email_verified_at = now();
@@ -131,7 +133,7 @@ class OtpController extends Controller
 
         return response()->json([
             'success' => true,
-            'email'   => $targetEmail,
+            'email' => $targetEmail,
             'message' => 'Adresse e-mail vérifiée avec succès.',
         ]);
     }

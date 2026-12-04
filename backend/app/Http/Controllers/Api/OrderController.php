@@ -13,6 +13,7 @@ use App\Models\OrderStatusLog;
 use App\Models\PlatformSetting;
 use App\Models\Restaurant;
 use App\Models\User;
+use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -25,7 +26,7 @@ class OrderController extends Controller
 {
     private function parseDateSafe(mixed $value): ?Carbon
     {
-        if (!$value) {
+        if (! $value) {
             return null;
         }
         if ($value instanceof Carbon) {
@@ -44,33 +45,38 @@ class OrderController extends Controller
     private function pendingDir(): string
     {
         $dir = storage_path('app/pending_orders');
-        if (!is_dir($dir)) {
+        if (! is_dir($dir)) {
             @mkdir($dir, 0775, true);
         }
+
         return $dir;
     }
 
     private function pendingPath(string $token): string
     {
         $safe = preg_replace('/[^a-zA-Z0-9_\-]/', '', $token);
-        return $this->pendingDir() . DIRECTORY_SEPARATOR . $safe . '.json';
+
+        return $this->pendingDir().DIRECTORY_SEPARATOR.$safe.'.json';
     }
 
     private function readPendingOrder(string $token): ?array
     {
         $path = $this->pendingPath($token);
-        if (!is_file($path)) {
+        if (! is_file($path)) {
             return null;
         }
         $data = json_decode((string) @file_get_contents($path), true);
-        if (!is_array($data)) {
+        if (! is_array($data)) {
             @unlink($path);
+
             return null;
         }
-        if (!empty($data['expiresAt']) && time() > (int) $data['expiresAt']) {
+        if (! empty($data['expiresAt']) && time() > (int) $data['expiresAt']) {
             @unlink($path);
+
             return null;
         }
+
         return $data;
     }
 
@@ -97,24 +103,27 @@ class OrderController extends Controller
     private function listAllPendingOrders(): array
     {
         $dir = $this->pendingDir();
-        $files = glob($dir . DIRECTORY_SEPARATOR . '*.json') ?: [];
+        $files = glob($dir.DIRECTORY_SEPARATOR.'*.json') ?: [];
         $list = [];
         $now = time();
 
         foreach ($files as $file) {
             $data = json_decode((string) @file_get_contents($file), true);
-            if (!is_array($data)) {
+            if (! is_array($data)) {
                 @unlink($file);
+
                 continue;
             }
-            if (!empty($data['expiresAt']) && $now > (int) $data['expiresAt']) {
+            if (! empty($data['expiresAt']) && $now > (int) $data['expiresAt']) {
                 @unlink($file);
+
                 continue;
             }
             $list[] = $data;
         }
 
         usort($list, fn ($a, $b) => ($b['createdAt'] ?? 0) <=> ($a['createdAt'] ?? 0));
+
         return $list;
     }
 
@@ -157,10 +166,10 @@ class OrderController extends Controller
             });
         } elseif (
             $request->user() &&
-            !$restaurantId &&
-            !$branchId &&
-            !$driverId &&
-            !$request->query('available_for_driver')
+            ! $restaurantId &&
+            ! $branchId &&
+            ! $driverId &&
+            ! $request->query('available_for_driver')
         ) {
             $roleVal = $request->user()->role instanceof \BackedEnum
                 ? $request->user()->role->value
@@ -178,7 +187,7 @@ class OrderController extends Controller
             $bId = (int) $branchId;
             $query->where(function ($q) use ($bId) {
                 $q->where('branch_id', $bId)
-                  ->orWhere('restaurant_id', $bId);
+                    ->orWhere('restaurant_id', $bId);
             });
         } elseif ($restaurantId) {
             $resolvedId = is_numeric($restaurantId)
@@ -193,7 +202,7 @@ class OrderController extends Controller
 
                 $query->where(function ($q) use ($allBrandIds) {
                     $q->whereIn('restaurant_id', $allBrandIds)
-                      ->orWhereIn('branch_id', $allBrandIds);
+                        ->orWhereIn('branch_id', $allBrandIds);
                 });
             }
         }
@@ -201,9 +210,9 @@ class OrderController extends Controller
         if ($driverId = $request->query('driver_id')) {
             $query->where(function ($q) use ($driverId) {
                 $q->where('driver_id', $driverId)
-                  ->orWhereHas('delivery', function ($dq) use ($driverId) {
-                      $dq->where('driver_id', $driverId);
-                  });
+                    ->orWhereHas('delivery', function ($dq) use ($driverId) {
+                        $dq->where('driver_id', $driverId);
+                    });
             });
         }
 
@@ -222,7 +231,7 @@ class OrderController extends Controller
         $dbOrders = $query->take(100)->get()->map(fn (Order $order) => $this->formatOrderRecord($order))->all();
 
         $pendingOrders = [];
-        if (!$customerId && !$phone && !$email && !$driverId) {
+        if (! $customerId && ! $phone && ! $email && ! $driverId) {
             foreach ($this->listAllPendingOrders() as $p) {
                 if (in_array($p['rawStatus'] ?? '', ['rejected', 'cancelled'], true)) {
                     continue;
@@ -233,15 +242,15 @@ class OrderController extends Controller
                     if ($pBranch !== (string) $branchId && $pRest !== (string) $branchId) {
                         continue;
                     }
-                } elseif (!empty($allBrandIds)) {
+                } elseif (! empty($allBrandIds)) {
                     $pRest = (int) ($p['restaurantId'] ?? 0);
                     $pBranch = (int) ($p['branchId'] ?? 0);
-                    if (!in_array($pRest, $allBrandIds, true) && !in_array($pBranch, $allBrandIds, true)) {
+                    if (! in_array($pRest, $allBrandIds, true) && ! in_array($pBranch, $allBrandIds, true)) {
                         continue;
                     }
                 }
                 if ($request->query('available_for_driver')) {
-                    if (!in_array($p['rawStatus'] ?? '', ['accepted', 'preparing', 'ready_for_pickup'], true)) {
+                    if (! in_array($p['rawStatus'] ?? '', ['accepted', 'preparing', 'ready_for_pickup'], true)) {
                         continue;
                     }
                 }
@@ -263,14 +272,14 @@ class OrderController extends Controller
         }
 
         $restaurant = null;
-        if (!empty($data['restaurantId'])) {
+        if (! empty($data['restaurantId'])) {
             $restaurant = Restaurant::find($data['restaurantId'])
                 ?? Restaurant::where('slug', $data['restaurantId'])->first();
         }
-        if (!$restaurant && !empty($data['restaurantName'])) {
+        if (! $restaurant && ! empty($data['restaurantName'])) {
             $restaurant = Restaurant::where('name', 'like', "%{$data['restaurantName']}%")->first();
         }
-        if (!$restaurant) {
+        if (! $restaurant) {
             return response()->json([
                 'success' => false,
                 'message' => 'Restaurant introuvable.',
@@ -307,7 +316,7 @@ class OrderController extends Controller
         $lat = $rawLat !== null ? (float) $rawLat : 30.4278;
         $lng = $rawLng !== null ? (float) $rawLng : -9.5981;
 
-        $branchId = !empty($data['branchId']) && is_numeric($data['branchId'])
+        $branchId = ! empty($data['branchId']) && is_numeric($data['branchId'])
             ? (int) $data['branchId']
             : null;
 
@@ -319,9 +328,9 @@ class OrderController extends Controller
             }
         }
 
-        if (!$branchId) {
+        if (! $branchId) {
             $addressStr = is_string($addressData) ? $addressData : '';
-            $searchText = trim($neighborhood . ' ' . $addressStr . ' ' . $street);
+            $searchText = trim($neighborhood.' '.$addressStr.' '.$street);
             $branchId = $this->resolveNearestBranchId($restaurant->id, $lat, $lng, $searchText);
         }
 
@@ -342,9 +351,9 @@ class OrderController extends Controller
             $qty = (int) ($item['quantity'] ?? 1);
             $itemsSubtotal += ($price * $qty);
             $optionsStr = '';
-            if (!empty($item['selectedOptions']) && is_array($item['selectedOptions'])) {
+            if (! empty($item['selectedOptions']) && is_array($item['selectedOptions'])) {
                 $optionsStr = implode(', ', array_filter(array_values($item['selectedOptions'])));
-            } elseif (!empty($item['options']) && is_string($item['options'])) {
+            } elseif (! empty($item['options']) && is_string($item['options'])) {
                 $optionsStr = $item['options'];
             }
             $normalizedItems[] = [
@@ -374,17 +383,17 @@ class OrderController extends Controller
             : ($itemsSubtotal + $deliveryFee + $smallOrderFee + $tipAmount);
 
         $customerId = $this->resolveCustomerId($request, $data);
-        if (!$customerId) {
+        if (! $customerId) {
             return response()->json([
                 'success' => false,
                 'message' => 'Client non identifié. Veuillez vous connecter.',
             ], 401);
         }
 
-        $incomingToken = !empty($data['token'])
+        $incomingToken = ! empty($data['token'])
             ? (string) $data['token']
-            : (!empty($data['requestId']) ? (string) $data['requestId'] : '');
-        $incomingOrderNumber = !empty($data['id']) ? (string) $data['id'] : '';
+            : (! empty($data['requestId']) ? (string) $data['requestId'] : '');
+        $incomingOrderNumber = ! empty($data['id']) ? (string) $data['id'] : '';
 
         // Build deterministic idempotency key for rapid double-clicks (same customer + restaurant + items within 15s)
         $fingerprint = sha1(json_encode([
@@ -394,7 +403,7 @@ class OrderController extends Controller
             's' => round($itemsSubtotal, 2),
             'i' => array_map(fn ($x) => [$x['dishId'], $x['name'], $x['quantity'], $x['price']], $normalizedItems),
         ]));
-        $lockKey = 'order_submit_lock:' . ($incomingToken !== '' ? $incomingToken : $fingerprint);
+        $lockKey = 'order_submit_lock:'.($incomingToken !== '' ? $incomingToken : $fingerprint);
 
         return Cache::lock($lockKey, 10)->block(5, function () use (
             $data,
@@ -430,16 +439,17 @@ class OrderController extends Controller
                 }
                 if ($incomingToken === '' && $incomingOrderNumber === '') {
                     $q->where('customer_id', $customerId)
-                      ->where('restaurant_id', $restaurant->id)
-                      ->where('items_subtotal', $itemsSubtotal)
-                      ->where('created_at', '>=', now()->subSeconds(15));
+                        ->where('restaurant_id', $restaurant->id)
+                        ->where('items_subtotal', $itemsSubtotal)
+                        ->where('created_at', '>=', now()->subSeconds(15));
                 }
             })
-            ->with(['restaurant', 'branch', 'customer', 'items.options', 'items.menuItem', 'delivery.driver.driverProfile'])
-            ->first();
+                ->with(['restaurant', 'branch', 'customer', 'items.options', 'items.menuItem', 'delivery.driver.driverProfile'])
+                ->first();
 
             if ($existingDbOrder) {
                 $formatted = $this->formatOrderRecord($existingDbOrder);
+
                 return response()->json([
                     'success' => true,
                     'status' => 'success',
@@ -491,8 +501,8 @@ class OrderController extends Controller
             }
 
             $customerUser = User::find($customerId);
-            $orderNumber = $incomingOrderNumber !== '' ? $incomingOrderNumber : ('CMD-AGD-' . mt_rand(1000, 9999));
-            $token = $incomingToken !== '' ? $incomingToken : ('trk_' . Str::random(32));
+            $orderNumber = $incomingOrderNumber !== '' ? $incomingOrderNumber : ('CMD-AGD-'.mt_rand(1000, 9999));
+            $token = $incomingToken !== '' ? $incomingToken : ('trk_'.Str::random(32));
             $pickupPin = str_pad((string) mt_rand(0, 9999), 4, '0', STR_PAD_LEFT);
 
             $isAutoAccept = empty($data['forcePending']) && (bool) (
@@ -509,7 +519,7 @@ class OrderController extends Controller
                 'dbId' => null,
                 'token' => $token,
                 'requestId' => $token,
-                'isPendingConfirmation' => !$isAutoAccept,
+                'isPendingConfirmation' => ! $isAutoAccept,
                 'expiresAt' => time() + 75,
                 'customerId' => $customerId,
                 'restaurantId' => (string) $restaurant->id,
@@ -560,7 +570,7 @@ class OrderController extends Controller
                 'smallOrderFee' => $smallOrderFee,
                 'tipAmount' => $tipAmount,
                 'total' => $totalAmount,
-                'address' => trim("{$neighborhood}, {$street} " . ($floor ? "Étage {$floor}" : '')),
+                'address' => trim("{$neighborhood}, {$street} ".($floor ? "Étage {$floor}" : '')),
                 'items' => $normalizedItems,
                 'createdAt' => (int) round(microtime(true) * 1000),
             ];
@@ -624,11 +634,11 @@ class OrderController extends Controller
         $body = json_decode((string) $response->getContent(), true) ?: [];
         $orderRecord = $body['order'] ?? $body['data'] ?? null;
 
-        if (is_array($orderRecord) && !empty($orderRecord['token'])) {
+        if (is_array($orderRecord) && ! empty($orderRecord['token'])) {
             $requestId = $orderRecord['token'];
 
             // If it was already accepted in DB, return accepted immediately
-            if (!empty($orderRecord['dbId'])) {
+            if (! empty($orderRecord['dbId'])) {
                 return response()->json([
                     'success' => true,
                     'status' => 'accepted',
@@ -704,7 +714,7 @@ class OrderController extends Controller
                     ]);
                     $formatted = $this->formatOrderRecord($order);
                 } catch (\Throwable $e) {
-                    Log::warning('checkPendingRequest formatOrderRecord fallback: ' . $e->getMessage());
+                    Log::warning('checkPendingRequest formatOrderRecord fallback: '.$e->getMessage());
                     $formatted = [
                         'id' => $order->order_number,
                         'dbId' => $order->id,
@@ -740,7 +750,8 @@ class OrderController extends Controller
                 'message' => 'Identifiant de demande invalide ou expiré.',
             ], 404);
         } catch (\Throwable $e) {
-            Log::error('checkPendingRequest fatal: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
+            Log::error('checkPendingRequest fatal: '.$e->getMessage(), ['trace' => $e->getTraceAsString()]);
+
             return response()->json([
                 'success' => false,
                 'status' => 'error',
@@ -789,24 +800,10 @@ class OrderController extends Controller
         ]);
     }
 
-
     public function downloadReceiptPdf(Request $request, $orderId)
     {
         $user = $request->user();
-        if (!$user) {
-            $id = $request->query('user_id') ?? $request->header('X-User-Id');
-            if (!empty($id) && is_numeric($id)) {
-                $user = User::find((int) $id);
-            }
-            if (!$user && $request->cookie('foodi_session')) {
-                $decoded = json_decode(urldecode($request->cookie('foodi_session')), true);
-                if (!empty($decoded['id']) && is_numeric($decoded['id'])) {
-                    $user = User::find((int) $decoded['id']);
-                }
-            }
-        }
-
-        if (!$user) {
+        if (! $user) {
             return response()->json(['success' => false, 'message' => 'Non autorisé'], 401);
         }
 
@@ -816,7 +813,7 @@ class OrderController extends Controller
                     $q->where('id', (int) $orderId);
                 }
                 $q->orWhere('order_number', (string) $orderId)
-                  ->orWhere('token', (string) $orderId);
+                    ->orWhere('token', (string) $orderId);
             })
             ->firstOrFail();
 
@@ -829,7 +826,7 @@ class OrderController extends Controller
         $delivStatus = strtolower((string) ($order->delivery_status ?? ''));
         $isFinished = in_array($statusVal, ['completed', 'delivered'], true) || $delivStatus === 'delivered';
 
-        if (!$isFinished) {
+        if (! $isFinished) {
             return response()->json([
                 'success' => false,
                 'message' => 'Le reçu officiel PDF est disponible uniquement une fois la commande livrée.',
@@ -838,17 +835,18 @@ class OrderController extends Controller
 
         $logoBase64 = null;
         $logoFile = public_path('images/brand/logo.png');
-        if (!file_exists($logoFile)) {
+        if (! file_exists($logoFile)) {
             $logoFile = public_path('images/logo.png');
         }
         if (file_exists($logoFile)) {
-            $logoBase64 = 'data:image/png;base64,' . base64_encode(file_get_contents($logoFile));
+            $logoBase64 = 'data:image/png;base64,'.base64_encode(file_get_contents($logoFile));
         }
 
         $mappedItems = $order->items->map(function ($item) {
             $qty = (int) ($item->quantity ?? 1);
             $unit = (float) ($item->unit_price ?? 0);
             $optionsStr = $item->options ? $item->options->pluck('value_name')->filter()->join(', ') : '';
+
             return [
                 'name' => $item->item_name ?? 'Article',
                 'quantity' => $qty,
@@ -864,22 +862,22 @@ class OrderController extends Controller
         $tipAmount = (float) ($order->tip_amount ?? 0);
         $totalAmount = (float) ($order->total_amount ?? ($subtotal + $deliveryFee + $smallOrderFee + $tipAmount));
 
-        $orderCode = $order->order_number ?: ('CMD-AGD-' . str_pad((string) $order->id, 4, '0', STR_PAD_LEFT));
+        $orderCode = $order->order_number ?: ('CMD-AGD-'.str_pad((string) $order->id, 4, '0', STR_PAD_LEFT));
         $shop = $order->branch ?? $order->restaurant;
         $driver = $order->delivery?->driver ?? $order->driver;
 
         $addressParts = array_filter([
             $order->delivery_neighborhood,
             $order->delivery_street_address,
-            $order->delivery_building_or_apartment ? 'Imm. ' . $order->delivery_building_or_apartment : null,
-            $order->delivery_floor ? 'Étage ' . $order->delivery_floor : null,
-            $order->delivery_door ? 'Porte ' . $order->delivery_door : null,
+            $order->delivery_building_or_apartment ? 'Imm. '.$order->delivery_building_or_apartment : null,
+            $order->delivery_floor ? 'Étage '.$order->delivery_floor : null,
+            $order->delivery_door ? 'Porte '.$order->delivery_door : null,
         ]);
 
         $createdDt = $this->parseDateSafe($order->created_at) ?? now();
         $deliveredDt = $this->parseDateSafe($order->delivered_at) ?? $this->parseDateSafe($order->updated_at);
 
-        $pdf = \Barryvdh\DomPDF\Facade\Pdf::loadView('pdf.order_receipt', [
+        $pdf = Pdf::loadView('pdf.order_receipt', [
             'orderNumber' => $orderCode,
             'orderedAt' => $createdDt->format('d/m/Y à H:i'),
             'deliveredAt' => $deliveredDt?->format('d/m/Y à H:i'),
@@ -900,9 +898,9 @@ class OrderController extends Controller
             'logoBase64' => $logoBase64,
         ])->setPaper('a4', 'portrait');
 
-        return $pdf->download('recu-foodi-' . Str::slug($orderCode) . '.pdf');
+        return $pdf->download('recu-foodi-'.Str::slug($orderCode).'.pdf');
     }
-    
+
     private function persistConfirmedOrderToDatabase(array $pending, ?int $driverUserId = null): Order
     {
         return DB::transaction(function () use ($pending, $driverUserId) {
@@ -911,11 +909,12 @@ class OrderController extends Controller
                 ->first();
             if ($existing) {
                 $this->deletePendingOrder($pending['token']);
+
                 return $existing;
             }
 
             $restaurantId = (int) ($pending['restaurantId'] ?? 0);
-            $branchId = !empty($pending['branchId']) ? (int) $pending['branchId'] : null;
+            $branchId = ! empty($pending['branchId']) ? (int) $pending['branchId'] : null;
             $customerId = (int) ($pending['customerId'] ?? 0);
             $pickupPin = (string) ($pending['pickupVerificationCode'] ?? str_pad((string) mt_rand(0, 9999), 4, '0', STR_PAD_LEFT));
 
@@ -944,7 +943,7 @@ class OrderController extends Controller
                 'delivery_city' => 'Agadir',
                 'delivery_latitude' => (float) ($pending['lat'] ?? 30.4278),
                 'delivery_longitude' => (float) ($pending['lng'] ?? -9.5981),
-                'delivery_notes' => !empty($pending['instructions']) ? $pending['instructions'] : null,
+                'delivery_notes' => ! empty($pending['instructions']) ? $pending['instructions'] : null,
                 'pickup_code' => $pickupPin,
                 'pickup_verification_code' => $pickupPin,
                 'cooking_time_minutes' => (int) ($pending['cookingTime'] ?? 15),
@@ -972,7 +971,7 @@ class OrderController extends Controller
                     'created_at' => now(),
                 ]);
 
-                if (!empty($item['selectedOptions']) && is_array($item['selectedOptions'])) {
+                if (! empty($item['selectedOptions']) && is_array($item['selectedOptions'])) {
                     foreach ($item['selectedOptions'] as $optionName => $optionVal) {
                         OrderItemOption::create([
                             'order_item_id' => $orderItem->id,
@@ -981,7 +980,7 @@ class OrderController extends Controller
                             'price_modifier' => 0.0,
                         ]);
                     }
-                } elseif (!empty($item['options']) && is_string($item['options'])) {
+                } elseif (! empty($item['options']) && is_string($item['options'])) {
                     OrderItemOption::create([
                         'order_item_id' => $orderItem->id,
                         'option_name' => 'Choix',
@@ -1041,7 +1040,7 @@ class OrderController extends Controller
         $courierId = $request->input('courierId') ?? $request->input('driver_id');
 
         $pending = $token !== '' ? $this->readPendingOrder($token) : null;
-        if (!$pending && $id !== '') {
+        if (! $pending && $id !== '') {
             foreach ($this->listAllPendingOrders() as $candidate) {
                 if (($candidate['id'] ?? '') === $id || ($candidate['token'] ?? '') === $id) {
                     $pending = $candidate;
@@ -1100,7 +1099,7 @@ class OrderController extends Controller
             }
         })->first();
 
-        if (!$order) {
+        if (! $order) {
             return response()->json([
                 'success' => false,
                 'message' => 'Commande introuvable',
@@ -1127,13 +1126,13 @@ class OrderController extends Controller
 
                 if ($mappedStatus === OrderStatus::Accepted) {
                     $order->confirmed_at = $order->confirmed_at ?? now();
-                    if (!$order->driver_id) {
+                    if (! $order->driver_id) {
                         $order->delivery_status = 'searching_courier';
                     }
                 } elseif ($mappedStatus === OrderStatus::Preparing) {
                     $order->confirmed_at = $order->confirmed_at ?? now();
                     $order->preparing_at = now();
-                } elseif ($mappedStatus === OrderStatus::ReadyForPickup && !in_array($newStatus, ['in_delivery', 'picked_up'], true)) {
+                } elseif ($mappedStatus === OrderStatus::ReadyForPickup && ! in_array($newStatus, ['in_delivery', 'picked_up'], true)) {
                     $order->confirmed_at = $order->confirmed_at ?? now();
                     $order->preparing_at = $order->preparing_at ?? now();
                     $order->ready_at = now();
@@ -1156,7 +1155,7 @@ class OrderController extends Controller
                 } elseif (in_array($mappedStatus, [OrderStatus::Cancelled, OrderStatus::Rejected], true)) {
                     $order->cancelled_at = now();
                     $order->delivery_status = 'delivery_failed';
-                    if (!empty($notes)) {
+                    if (! empty($notes)) {
                         $order->cancellation_reason = $notes;
                     }
                     if ($order->delivery) {
@@ -1226,7 +1225,7 @@ class OrderController extends Controller
             ])
             ->first();
 
-        if (!$order) {
+        if (! $order) {
             return response()->json([
                 'status' => 'error',
                 'message' => 'Commande introuvable ou expirée',
@@ -1257,8 +1256,8 @@ class OrderController extends Controller
                 if ($bHood !== '' && (str_contains($cleanText, $bHood) || str_contains($bHood, $cleanText))) {
                     return (int) $b->id;
                 }
-                $tokens = array_filter(preg_split('/[\s,\-\'\(\)]+/', $bHood . ' ' . $bName), function ($w) {
-                    return mb_strlen($w) >= 4 && !in_array($w, ['mcdo', 'mcdonald', 'mcdonalds', 'agadir', 'branch', 'restaurant', 'cafe', 'tacos', 'burger']);
+                $tokens = array_filter(preg_split('/[\s,\-\'\(\)]+/', $bHood.' '.$bName), function ($w) {
+                    return mb_strlen($w) >= 4 && ! in_array($w, ['mcdo', 'mcdonald', 'mcdonalds', 'agadir', 'branch', 'restaurant', 'cafe', 'tacos', 'burger']);
                 });
                 foreach ($tokens as $tok) {
                     if (str_contains($cleanText, $tok)) {
@@ -1289,39 +1288,7 @@ class OrderController extends Controller
 
     private function resolveCustomerId(Request $request, array $data): ?int
     {
-        $customerId = $data['customerId'] ?? $request->user()?->id;
-        if (!empty($customerId) && is_numeric($customerId)) {
-            return (int) $customerId;
-        }
-
-        if (!empty($data['customerEmail'])) {
-            $id = User::where('email', strtolower(trim($data['customerEmail'])))->value('id');
-            if ($id) {
-                return (int) $id;
-            }
-        }
-
-        if (!empty($data['customerPhone'])) {
-            $cleanP = preg_replace('/[^0-9]/', '', $data['customerPhone']);
-            if (strlen($cleanP) >= 8) {
-                $id = User::where('phone_number', $data['customerPhone'])
-                    ->orWhere('phone_number', 'like', "%{$cleanP}%")
-                    ->value('id');
-                if ($id) {
-                    return (int) $id;
-                }
-            }
-        }
-
-        $rawCookie = $request->cookie('foodi_session');
-        if ($rawCookie) {
-            $decoded = json_decode(urldecode($rawCookie), true);
-            if (!empty($decoded['id']) && is_numeric($decoded['id'])) {
-                return (int) $decoded['id'];
-            }
-        }
-
-        return null;
+        return $request->user()?->id ? (int) $request->user()->id : null;
     }
 
     private function formatOrderRecord(Order $order): array
@@ -1399,10 +1366,10 @@ class OrderController extends Controller
             'courierName' => $driver?->name,
             'courierPhone' => $driver?->phone_number,
             'courierVehicle' => $vehicleLabel ?: null,
-'courierPhoto' => ($driver && $driverProfile?->avatar_path)
-                ? "/api/secure/drivers/{$driver->id}/avatar"
-                : '/images/ui/driver-reference.jpg',
-                            'courierLat' => (float) ($driverProfile?->current_latitude ?? ($branch ? $branch->latitude - 0.005 : 30.4180)),
+            'courierPhoto' => ($driver && $driverProfile?->avatar_path)
+                            ? "/api/secure/drivers/{$driver->id}/avatar"
+                            : '/images/ui/driver-reference.jpg',
+            'courierLat' => (float) ($driverProfile?->current_latitude ?? ($branch ? $branch->latitude - 0.005 : 30.4180)),
             'courierLng' => (float) ($driverProfile?->current_longitude ?? ($branch ? $branch->longitude + 0.004 : -9.5580)),
             'shopLat' => (float) ($branch?->latitude ?? 30.4278),
             'shopLng' => (float) ($branch?->longitude ?? -9.5981),
@@ -1418,9 +1385,10 @@ class OrderController extends Controller
             'deliveryFee' => (float) $order->delivery_fee,
             'smallOrderFee' => (float) $order->small_order_fee,
             'total' => (float) $order->total_amount,
-            'address' => trim("{$order->delivery_neighborhood}, {$order->delivery_street_address} " . ($order->delivery_floor ? "Étage {$order->delivery_floor}" : '')),
+            'address' => trim("{$order->delivery_neighborhood}, {$order->delivery_street_address} ".($order->delivery_floor ? "Étage {$order->delivery_floor}" : '')),
             'items' => $order->items->map(function ($item) {
                 $optionsStr = $item->options->pluck('value_name')->join(', ');
+
                 return [
                     'name' => $item->item_name,
                     'quantity' => (int) $item->quantity,

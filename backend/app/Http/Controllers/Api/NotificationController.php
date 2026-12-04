@@ -15,15 +15,15 @@ class NotificationController extends Controller
     {
         $userId = $this->resolveUserId($request);
 
-        if (!$userId) {
+        if (! $userId) {
             return response()->json([]);
         }
 
         $records = DB::table('notifications')
             ->where(function ($q) use ($userId) {
                 $q->where('notifiable_id', $userId)
-                  ->orWhereNull('notifiable_id')
-                  ->orWhere('notifiable_id', 0);
+                    ->orWhereNull('notifiable_id')
+                    ->orWhere('notifiable_id', 0);
             })
             ->latest('created_at')
             ->take(30)
@@ -74,15 +74,15 @@ class NotificationController extends Controller
         $userId = $this->resolveUserId($request);
 
         if ($all) {
-            if (!$userId) {
+            if (! $userId) {
                 return response()->json(['success' => false, 'message' => 'Utilisateur non identifié'], 401);
             }
 
             DB::table('notifications')
                 ->where(function ($q) use ($userId) {
                     $q->where('notifiable_id', $userId)
-                      ->orWhereNull('notifiable_id')
-                      ->orWhere('notifiable_id', 0);
+                        ->orWhereNull('notifiable_id')
+                        ->orWhere('notifiable_id', 0);
                 })
                 ->whereNull('read_at')
                 ->update(['read_at' => now()]);
@@ -109,7 +109,7 @@ class NotificationController extends Controller
         $type = $request->input('type', 'system');
         $userId = $this->resolveUserId($request);
 
-        if (!$userId) {
+        if (! $userId) {
             return response()->json(['success' => false, 'message' => 'user_id requis'], 422);
         }
 
@@ -145,26 +145,6 @@ class NotificationController extends Controller
 
     private function resolveUserId(Request $request): ?int
     {
-        if ($request->user()?->id) {
-            return (int) $request->user()->id;
-        }
-
-        $id = $request->input('user_id')
-            ?? $request->query('user_id')
-            ?? $request->header('X-User-Id');
-
-        if (!empty($id) && is_numeric($id)) {
-            return (int) $id;
-        }
-
-        $rawCookie = $request->cookie('foodi_session');
-        if ($rawCookie) {
-            $decoded = json_decode(urldecode($rawCookie), true);
-            if (!empty($decoded['id']) && is_numeric($decoded['id'])) {
-                return (int) $decoded['id'];
-            }
-        }
-
-        return null;
+        return $request->user()?->id ? (int) $request->user()->id : null;
     }
 }

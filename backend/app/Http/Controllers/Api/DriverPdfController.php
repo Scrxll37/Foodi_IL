@@ -3,11 +3,11 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use Barryvdh\DomPDF\Facade\Pdf;
+use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
-use Barryvdh\DomPDF\Facade\Pdf;
-use Carbon\Carbon;
 
 class DriverPdfController extends Controller
 {
@@ -15,7 +15,7 @@ class DriverPdfController extends Controller
     {
         $columns = Schema::getColumnListing('orders');
         $candidateCols = array_intersect($columns, [
-            'id', 'order_number', 'order_code', 'token', 'tracking_token', 'reference', 'uuid'
+            'id', 'order_number', 'order_code', 'token', 'tracking_token', 'reference', 'uuid',
         ]);
 
         $order = DB::table('orders')->where(function ($q) use ($rawId, $candidateCols) {
@@ -34,7 +34,7 @@ class DriverPdfController extends Controller
     private function enrichOrderDisplayFields($order, array $orderColumns): void
     {
         if (empty($order->restaurant_name) && empty($order->restaurantName)) {
-            if (in_array('restaurant_id', $orderColumns) && !empty($order->restaurant_id) && Schema::hasTable('restaurants')) {
+            if (in_array('restaurant_id', $orderColumns) && ! empty($order->restaurant_id) && Schema::hasTable('restaurants')) {
                 $rest = DB::table('restaurants')->where('id', $order->restaurant_id)->first();
                 if ($rest) {
                     $order->restaurant_name = $rest->name ?? 'Restaurant Foodi';
@@ -50,16 +50,16 @@ class DriverPdfController extends Controller
         $order = $this->findOrderByAnyId($decodedId);
 
         // Fallback to request data if order uses a virtual/prefixed ID format
-        if (!$order) {
+        if (! $order) {
             $order = (object) [
-                'id'               => $request->query('load_num', $decodedId),
-                'status'           => 'delivered',
-                'restaurant_name'  => $request->query('restaurant_name', 'Restaurant Foodi'),
-                'shop_neighborhood'=> $request->query('restaurant_address', 'Agadir'),
-                'customer_name'    => $request->query('customer_name', 'Client Foodi'),
+                'id' => $request->query('load_num', $decodedId),
+                'status' => 'delivered',
+                'restaurant_name' => $request->query('restaurant_name', 'Restaurant Foodi'),
+                'shop_neighborhood' => $request->query('restaurant_address', 'Agadir'),
+                'customer_name' => $request->query('customer_name', 'Client Foodi'),
                 'delivery_address' => $request->query('customer_address', 'Agadir'),
-                'delivery_fee'     => (float) $request->query('earned', 25),
-                'distance_km'      => $request->query('distance', '2.5 km'),
+                'delivery_fee' => (float) $request->query('earned', 25),
+                'distance_km' => $request->query('distance', '2.5 km'),
             ];
         }
 
@@ -75,15 +75,15 @@ class DriverPdfController extends Controller
             ?: (preg_replace('/\D/', '', (string) $order->id) ?: $order->id);
 
         $pdf = Pdf::loadView('pdf.driver-receipt', [
-            'order'         => (object) array_merge((array) $order, ['id' => $displayId]),
-            'courierName'   => $courierName,
-            'statusLabel'   => $request->query('status_label') ?: (($order->status === 'delivered') ? 'Livrée' : 'En transit'),
-            'dateStr'       => $request->query('date_str') ?: $dt->format('d/m/Y'),
-            'timeStr'       => $request->query('time_str') ?: $dt->format('H:i'),
-            'distance'      => $request->query('distance') ?: (($order->distance_km ?? '2.5') . ' km'),
-            'baseFee'       => $baseFee,
+            'order' => (object) array_merge((array) $order, ['id' => $displayId]),
+            'courierName' => $courierName,
+            'statusLabel' => $request->query('status_label') ?: (($order->status === 'delivered') ? 'Livrée' : 'En transit'),
+            'dateStr' => $request->query('date_str') ?: $dt->format('d/m/Y'),
+            'timeStr' => $request->query('time_str') ?: $dt->format('H:i'),
+            'distance' => $request->query('distance') ?: (($order->distance_km ?? '2.5').' km'),
+            'baseFee' => $baseFee,
             'distanceBonus' => $distanceBonus,
-            'earned'        => $earned,
+            'earned' => $earned,
         ]);
 
         return $pdf->download("Recu-Foodi-Course-{$displayId}.pdf");
@@ -91,7 +91,7 @@ class DriverPdfController extends Controller
 
     public function downloadStatement(Request $request)
     {
-        $userId = $request->query('user_id');
+        $userId = $request->user()?->id;
         $courierName = $request->query('courier_name', 'Coursier Foodi');
         $statusFilter = $request->query('status', 'all');
         $orderIdsParam = array_filter(explode(',', (string) $request->query('order_ids', '')));
@@ -115,7 +115,7 @@ class DriverPdfController extends Controller
 
         $query = DB::table('orders')->orderByDesc('id');
 
-        if (!empty($orderIdsParam)) {
+        if (! empty($orderIdsParam)) {
             $query->where(function ($q) use ($orderIdsParam, $idMatchCols) {
                 foreach ($idMatchCols as $col) {
                     $q->orWhereIn($col, $orderIdsParam);
@@ -123,7 +123,7 @@ class DriverPdfController extends Controller
             });
         } else {
             $query->where(function ($q) use ($candidateIds, $courierName, $driverIdCols, $driverNameCols) {
-                if (!empty($candidateIds)) {
+                if (! empty($candidateIds)) {
                     foreach ($driverIdCols as $col) {
                         $q->orWhereIn($col, $candidateIds);
                     }
@@ -152,11 +152,11 @@ class DriverPdfController extends Controller
         });
 
         $pdf = Pdf::loadView('pdf.driver-statement', [
-            'orders'      => $orders,
+            'orders' => $orders,
             'courierName' => $courierName,
             'totalEarned' => $totalEarned,
         ]);
 
-        return $pdf->download('Releve-Revenus-Foodi-' . now()->format('Y-m-d') . '.pdf');
+        return $pdf->download('Releve-Revenus-Foodi-'.now()->format('Y-m-d').'.pdf');
     }
 }

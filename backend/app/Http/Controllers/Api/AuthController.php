@@ -5,9 +5,9 @@ namespace App\Http\Controllers\Api;
 use App\Enums\UserRole;
 use App\Enums\UserStatus;
 use App\Http\Controllers\Controller;
-use App\Models\User;
 use App\Models\DriverProfile;
 use App\Models\Restaurant;
+use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -45,11 +45,11 @@ class AuthController extends Controller
             }
             $user = User::where(function ($q) use ($identifier, $cleanPhone) {
                 $q->where('phone_number', $identifier)
-                  ->orWhere('phone_number', 'like', "%{$cleanPhone}%");
+                    ->orWhere('phone_number', 'like', "%{$cleanPhone}%");
             })->first();
         }
 
-        if (!$user || !Hash::check($password, $user->password)) {
+        if (! $user || ! Hash::check($password, $user->password)) {
             return response()->json([
                 'success' => false,
                 'message' => 'Identifiant ou mot de passe incorrect.',
@@ -57,10 +57,11 @@ class AuthController extends Controller
         }
 
         $statusVal = $user->status instanceof \BackedEnum ? $user->status->value : (string) $user->status;
-        if (in_array($statusVal, ['suspended', 'banned'], true) || !empty($user->banned_at)) {
-            $msg = !empty($user->ban_reason)
-                ? 'Votre compte est suspendu: ' . $user->ban_reason
+        if (in_array($statusVal, ['suspended', 'banned'], true) || ! empty($user->banned_at)) {
+            $msg = ! empty($user->ban_reason)
+                ? 'Votre compte est suspendu: '.$user->ban_reason
                 : 'Votre compte est suspendu. Veuillez contacter le support Foodi Agadir.';
+
             return response()->json([
                 'success' => false,
                 'message' => $msg,
@@ -84,26 +85,26 @@ class AuthController extends Controller
                     ->delete();
 
                 DB::table('email_verification_codes')->insert([
-                    'email'              => $user->email,
-                    'user_id'            => $user->id,
-                    'code'               => hash('sha256', $code),
-                    'type'               => 'login',
+                    'email' => $user->email,
+                    'user_id' => $user->id,
+                    'code' => hash('sha256', $code),
+                    'type' => 'login',
                     'device_fingerprint' => $this->getDeviceFingerprint($request),
-                    'attempts'           => 0,
-                    'expires_at'         => $now->copy()->addMinutes(5),
-                    'created_at'         => $now,
-                    'updated_at'         => $now,
+                    'attempts' => 0,
+                    'expires_at' => $now->copy()->addMinutes(5),
+                    'created_at' => $now,
+                    'updated_at' => $now,
                 ]);
 
                 $mailer = $this->makeMailer();
                 $mailer->sendLoginVerificationEmail($user->email, $user->name, $code);
 
                 return response()->json([
-                    'success'      => false,
+                    'success' => false,
                     'requires_otp' => true,
-                    'email'        => $user->email,
+                    'email' => $user->email,
                     'risk_reasons' => $risk['reasons'],
-                    'message'      => in_array('inactive_30_days', $risk['reasons'], true)
+                    'message' => in_array('inactive_30_days', $risk['reasons'], true)
                         ? 'Votre compte est inactif depuis plus de 30 jours. Saisissez le code envoyé par e-mail.'
                         : 'Nouvel appareil ou nouvelle adresse IP détectée. Saisissez le code envoyé par e-mail.',
                 ], 202);
@@ -116,11 +117,11 @@ class AuthController extends Controller
                 ->orderByDesc('id')
                 ->first();
 
-            if (!$record) {
+            if (! $record) {
                 return response()->json([
-                    'success'      => false,
+                    'success' => false,
                     'requires_otp' => true,
-                    'message'      => 'Code expiré ou introuvable. Reconnectez-vous pour recevoir un nouveau code.',
+                    'message' => 'Code expiré ou introuvable. Reconnectez-vous pour recevoir un nouveau code.',
                 ], 422);
             }
 
@@ -129,7 +130,7 @@ class AuthController extends Controller
                 hash_equals($record->code, $otpCode)
             );
 
-            if (!$isValid) {
+            if (! $isValid) {
                 $newAttempts = ((int) $record->attempts) + 1;
                 if ($newAttempts >= 3) {
                     DB::table('email_verification_codes')->where('id', $record->id)->delete();
@@ -138,9 +139,10 @@ class AuthController extends Controller
                         now()->addMinutes(10)->timestamp,
                         now()->addMinutes(10)
                     );
+
                     return response()->json([
                         'success' => false,
-                        'locked'  => true,
+                        'locked' => true,
                         'message' => '3 codes incorrects. Connexion bloquée pendant 10 minutes. Réessayez plus tard.',
                     ], 429);
                 }
@@ -150,11 +152,12 @@ class AuthController extends Controller
                     ->update(['attempts' => $newAttempts, 'updated_at' => now()]);
 
                 $remaining = 3 - $newAttempts;
+
                 return response()->json([
-                    'success'            => false,
-                    'requires_otp'       => true,
+                    'success' => false,
+                    'requires_otp' => true,
                     'attempts_remaining' => $remaining,
-                    'message'            => "Code de sécurité incorrect. Il vous reste {$remaining} essai(s).",
+                    'message' => "Code de sécurité incorrect. Il vous reste {$remaining} essai(s).",
                 ], 422);
             }
 
@@ -196,35 +199,35 @@ class AuthController extends Controller
 
         $user->save();
 
-        $token = 'tok_' . Str::random(40);
+        $token = $user->createToken('foodi-client')->plainTextToken;
         $serializedUser = $this->serializeUser($user);
 
         $userRestaurant = null;
-        if (!empty($serializedUser['restaurantId'])) {
+        if (! empty($serializedUser['restaurantId'])) {
             $userRestaurant = Restaurant::find($serializedUser['restaurantId']);
         }
-        if (!$userRestaurant) {
+        if (! $userRestaurant) {
             $userRestaurant = Restaurant::where('created_by', $user->id)->first();
         }
 
         $restaurantData = null;
         if ($userRestaurant) {
             $restaurantData = [
-                'id'              => (string) $userRestaurant->id,
-                'name'            => $userRestaurant->name,
-                'slug'            => $userRestaurant->slug,
+                'id' => (string) $userRestaurant->id,
+                'name' => $userRestaurant->name,
+                'slug' => $userRestaurant->slug,
                 'approval_status' => $userRestaurant->approval_status,
-                'status'          => $userRestaurant->status,
-                'logo'            => $userRestaurant->logo_path,
-                'cover'           => $userRestaurant->cover_image_path,
+                'status' => $userRestaurant->status,
+                'logo' => $userRestaurant->logo_path,
+                'cover' => $userRestaurant->cover_image_path,
             ];
         }
 
         return response()->json([
-            'success'    => true,
-            'message'    => 'Connexion réussie',
-            'token'      => $token,
-            'user'       => $serializedUser,
+            'success' => true,
+            'message' => 'Connexion réussie',
+            'token' => $token,
+            'user' => $serializedUser,
             'restaurant' => $restaurantData,
         ]);
     }
@@ -241,7 +244,7 @@ class AuthController extends Controller
             return $locked;
         }
 
-        if (strlen($name) < 3 || !filter_var($email, FILTER_VALIDATE_EMAIL) || strlen($password) < 6) {
+        if (strlen($name) < 3 || ! filter_var($email, FILTER_VALIDATE_EMAIL) || strlen($password) < 6) {
             return response()->json(['success' => false, 'message' => 'Informations invalides.'], 422);
         }
 
@@ -256,7 +259,7 @@ class AuthController extends Controller
             ->orderByDesc('id')
             ->first();
 
-        if (!$record) {
+        if (! $record) {
             return response()->json([
                 'success' => false,
                 'message' => 'Code expiré ou introuvable. Veuillez demander un nouveau code.',
@@ -266,7 +269,7 @@ class AuthController extends Controller
         $inputHash = hash('sha256', $code);
         $isValid = strlen($code) === 6 && (hash_equals($record->code, $inputHash) || hash_equals($record->code, $code));
 
-        if (!$isValid) {
+        if (! $isValid) {
             $newAttempts = ((int) $record->attempts) + 1;
 
             if ($newAttempts >= 3) {
@@ -279,7 +282,7 @@ class AuthController extends Controller
 
                 return response()->json([
                     'success' => false,
-                    'locked'  => true,
+                    'locked' => true,
                     'message' => '3 codes incorrects. Création de compte bloquée pendant 10 minutes. Réessayez plus tard.',
                 ], 429);
             }
@@ -289,10 +292,11 @@ class AuthController extends Controller
                 ->update(['attempts' => $newAttempts, 'updated_at' => now()]);
 
             $remaining = 3 - $newAttempts;
+
             return response()->json([
-                'success'            => false,
+                'success' => false,
                 'attempts_remaining' => $remaining,
-                'message'            => "Code incorrect. Il vous reste {$remaining} essai(s).",
+                'message' => "Code incorrect. Il vous reste {$remaining} essai(s).",
             ], 422);
         }
 
@@ -301,47 +305,48 @@ class AuthController extends Controller
             ->update(['verified_at' => now(), 'updated_at' => now()]);
 
         $user = User::create([
-            'name'                    => $name,
-            'email'                   => $email,
-            'phone_number'            => $phone ?: ('+212 6 ' . mt_rand(10, 99) . ' ' . mt_rand(10, 99) . ' ' . mt_rand(10, 99)),
-            'password'                => Hash::make($password),
-            'role'                    => UserRole::Customer,
-            'status'                  => UserStatus::Active,
-            'email_verified_at'       => now(),
-            'last_login_at'           => now(),
-            'last_login_ip'           => (string) $request->ip(),
+            'name' => $name,
+            'email' => $email,
+            'phone_number' => $phone ?: ('+212 6 '.mt_rand(10, 99).' '.mt_rand(10, 99).' '.mt_rand(10, 99)),
+            'password' => Hash::make($password),
+            'role' => UserRole::Customer,
+            'status' => UserStatus::Active,
+            'email_verified_at' => now(),
+            'last_login_at' => now(),
+            'last_login_ip' => (string) $request->ip(),
             'last_device_fingerprint' => $this->getDeviceFingerprint($request),
         ]);
 
         try {
             DB::table('notifications')->insert([
-                'id'              => (string) Str::uuid(),
-                'type'            => 'App\Notifications\WelcomeNotification',
+                'id' => (string) Str::uuid(),
+                'type' => 'App\Notifications\WelcomeNotification',
                 'notifiable_type' => 'App\Models\User',
-                'notifiable_id'   => $user->id,
-                'data'            => json_encode([
-                    'title'   => 'Bienvenue sur Foodi !',
+                'notifiable_id' => $user->id,
+                'data' => json_encode([
+                    'title' => 'Bienvenue sur Foodi !',
                     'message' => "Bonjour {$name}, votre compte client a été créé avec succès sur Foodi Agadir !",
-                    'type'    => 'system',
+                    'type' => 'system',
                 ]),
-                'read_at'    => null,
+                'read_at' => null,
                 'created_at' => now(),
                 'updated_at' => now(),
             ]);
-        } catch (\Throwable $e) {}
+        } catch (\Throwable $e) {
+        }
 
         return response()->json([
             'success' => true,
             'message' => 'Compte créé avec succès',
-            'token'   => 'tok_' . Str::random(40),
-            'user'    => $this->serializeUser($user),
+            'token' => $user->createToken('foodi-client')->plainTextToken,
+            'user' => $this->serializeUser($user),
         ], 201);
     }
 
     public function sendEmailOtp(Request $request): JsonResponse
     {
         $targetEmail = strtolower(trim((string) ($request->input('new_email') ?? $request->input('email') ?? '')));
-        if (empty($targetEmail) || !filter_var($targetEmail, FILTER_VALIDATE_EMAIL)) {
+        if (empty($targetEmail) || ! filter_var($targetEmail, FILTER_VALIDATE_EMAIL)) {
             return response()->json(['success' => false, 'message' => 'Adresse e-mail invalide.'], 422);
         }
 
@@ -353,7 +358,7 @@ class AuthController extends Controller
 
         if (in_array($type, ['register', 'email_change'], true)) {
             $exists = User::where('email', $targetEmail)
-                ->when($request->filled('user_id'), fn ($q) => $q->where('id', '!=', $request->input('user_id')))
+                ->when($request->user(), fn ($q) => $q->where('id', '!=', $request->user()->id))
                 ->exists();
 
             if ($exists) {
@@ -364,7 +369,7 @@ class AuthController extends Controller
             }
         }
 
-        $user = $request->filled('user_id') ? User::find($request->input('user_id')) : null;
+        $user = $request->user();
         $recipientName = trim((string) ($request->input('name') ?? ($user?->name ?: 'Client Foodi')));
         $code = (string) random_int(100000, 999999);
         $now = now();
@@ -375,26 +380,26 @@ class AuthController extends Controller
             ->delete();
 
         DB::table('email_verification_codes')->insert([
-            'email'              => $targetEmail,
-            'user_id'            => $user?->id,
-            'code'               => hash('sha256', $code),
-            'type'               => $type === 'register' ? 'registration' : $type,
+            'email' => $targetEmail,
+            'user_id' => $user?->id,
+            'code' => hash('sha256', $code),
+            'type' => $type === 'register' ? 'registration' : $type,
             'device_fingerprint' => $this->getDeviceFingerprint($request),
-            'attempts'           => 0,
-            'expires_at'         => $now->copy()->addMinutes(5),
-            'created_at'         => $now,
-            'updated_at'         => $now,
+            'attempts' => 0,
+            'expires_at' => $now->copy()->addMinutes(5),
+            'created_at' => $now,
+            'updated_at' => $now,
         ]);
 
         $mailer = $this->makeMailer();
         $sent = match ($type) {
             'email_change' => $mailer->sendEmailChangeVerificationEmail($targetEmail, $recipientName, $code),
-            'login'        => $mailer->sendLoginVerificationEmail($targetEmail, $recipientName, $code),
-            default        => $mailer->sendVerificationEmail($targetEmail, $recipientName, $code),
+            'login' => $mailer->sendLoginVerificationEmail($targetEmail, $recipientName, $code),
+            default => $mailer->sendVerificationEmail($targetEmail, $recipientName, $code),
         };
 
-        if (!$sent) {
-            return response()->json(['success' => false, 'message' => 'Erreur SMTP : ' . $mailer->getLastError()], 500);
+        if (! $sent) {
+            return response()->json(['success' => false, 'message' => 'Erreur SMTP : '.$mailer->getLastError()], 500);
         }
 
         return response()->json(['success' => true, 'message' => 'Code de vérification envoyé par e-mail.']);
@@ -405,7 +410,7 @@ class AuthController extends Controller
         $targetEmail = strtolower(trim((string) ($request->input('new_email') ?? $request->input('email') ?? '')));
         $code = trim((string) $request->input('code', ''));
 
-        if (empty($targetEmail) || !filter_var($targetEmail, FILTER_VALIDATE_EMAIL)) {
+        if (empty($targetEmail) || ! filter_var($targetEmail, FILTER_VALIDATE_EMAIL)) {
             return response()->json(['success' => false, 'message' => 'Adresse email manquante ou invalide.'], 422);
         }
 
@@ -424,7 +429,7 @@ class AuthController extends Controller
             ->orderByDesc('id')
             ->first();
 
-        if (!$record) {
+        if (! $record) {
             return response()->json([
                 'success' => false,
                 'message' => 'Le code de vérification a expiré ou est invalide. Veuillez renvoyer un nouveau code.',
@@ -434,7 +439,7 @@ class AuthController extends Controller
         $inputHash = hash('sha256', $code);
         $isMatch = hash_equals($record->code, $inputHash) || hash_equals($record->code, $code);
 
-        if (!$isMatch) {
+        if (! $isMatch) {
             $newAttempts = ((int) $record->attempts) + 1;
 
             if ($newAttempts >= 3) {
@@ -447,7 +452,7 @@ class AuthController extends Controller
 
                 return response()->json([
                     'success' => false,
-                    'locked'  => true,
+                    'locked' => true,
                     'message' => '3 codes incorrects. Action bloquée pendant 10 minutes. Réessayez plus tard.',
                 ], 429);
             }
@@ -457,10 +462,11 @@ class AuthController extends Controller
                 ->update(['attempts' => $newAttempts, 'updated_at' => now()]);
 
             $remaining = 3 - $newAttempts;
+
             return response()->json([
-                'success'            => false,
+                'success' => false,
                 'attempts_remaining' => $remaining,
-                'message'            => "Code incorrect. Il vous reste {$remaining} essai(s).",
+                'message' => "Code incorrect. Il vous reste {$remaining} essai(s).",
             ], 422);
         }
 
@@ -468,9 +474,8 @@ class AuthController extends Controller
             ->where('id', $record->id)
             ->update(['verified_at' => now(), 'updated_at' => now()]);
 
-        $userId = $request->input('user_id');
-        $user = $userId ? User::find($userId) : null;
-        if (!$user && $request->filled('current_email')) {
+        $user = $request->user();
+        if (! $user && $request->filled('current_email')) {
             $user = User::where('email', strtolower(trim((string) $request->input('current_email'))))->first();
         }
 
@@ -483,14 +488,14 @@ class AuthController extends Controller
         return response()->json([
             'success' => true,
             'message' => 'Adresse e-mail vérifiée et mise à jour avec succès.',
-            'user'    => $user ? $this->serializeUser($user) : null,
+            'user' => $user ? $this->serializeUser($user) : null,
         ]);
     }
 
     public function sendPasswordResetLink(Request $request): JsonResponse
     {
         $email = strtolower(trim((string) $request->input('email', '')));
-        if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+        if (! filter_var($email, FILTER_VALIDATE_EMAIL)) {
             return response()->json(['success' => false, 'message' => 'Adresse e-mail invalide.'], 422);
         }
 
@@ -503,16 +508,16 @@ class AuthController extends Controller
         if ($user) {
             $plainToken = Str::random(64);
             $frontendUrl = rtrim((string) env('FRONTEND_URL', 'http://localhost:3000'), '/');
-            $resetLink = "{$frontendUrl}/reset-password?token={$plainToken}&email=" . urlencode($email);
+            $resetLink = "{$frontendUrl}/reset-password?token={$plainToken}&email=".urlencode($email);
 
             DB::table('password_reset_tokens')->updateOrInsert(
                 ['email' => $email],
                 [
-                    'token'              => hash('sha256', $plainToken),
-                    'ip_address'         => (string) $request->ip(),
+                    'token' => hash('sha256', $plainToken),
+                    'ip_address' => (string) $request->ip(),
                     'device_fingerprint' => $this->getDeviceFingerprint($request),
-                    'expires_at'         => now()->addMinutes(5),
-                    'created_at'         => now(),
+                    'expires_at' => now()->addMinutes(5),
+                    'created_at' => now(),
                 ]
             );
 
@@ -538,20 +543,21 @@ class AuthController extends Controller
 
         $row = DB::table('password_reset_tokens')->where('email', $email)->first();
 
-        if (!$row || Carbon::parse($row->expires_at)->isPast()) {
+        if (! $row || Carbon::parse($row->expires_at)->isPast()) {
             DB::table('password_reset_tokens')->where('email', $email)->delete();
+
             return response()->json([
                 'success' => false,
                 'message' => 'Ce lien de réinitialisation a expiré (validité 5 minutes) ou a déjà été utilisé.',
             ], 422);
         }
 
-        if (!hash_equals($row->token, hash('sha256', $token))) {
+        if (! hash_equals($row->token, hash('sha256', $token))) {
             return response()->json(['success' => false, 'message' => 'Lien de réinitialisation invalide.'], 422);
         }
 
         $user = User::where('email', $email)->first();
-        if (!$user) {
+        if (! $user) {
             return response()->json(['success' => false, 'message' => 'Utilisateur introuvable.'], 404);
         }
 
@@ -570,57 +576,33 @@ class AuthController extends Controller
 
     public function me(Request $request): JsonResponse
     {
-        $id = $request->user()?->id ?? $request->query('id') ?? $request->header('X-User-Id');
-        $user = $id ? User::find($id) : null;
+        $user = $request->user();
 
-        if (!$user) {
+        if (! $user) {
             return response()->json(['success' => false, 'message' => 'Utilisateur introuvable'], 404);
         }
 
         return response()->json([
             'success' => true,
-            'user'    => $this->serializeUser($user),
+            'user' => $this->serializeUser($user),
+        ]);
+    }
+
+    public function logout(Request $request): JsonResponse
+    {
+        $request->user()?->currentAccessToken()?->delete();
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Déconnexion réussie.',
         ]);
     }
 
     public function updateProfile(Request $request): JsonResponse
     {
-        $id = $request->input('id');
-        $user = null;
+        $user = $request->user();
 
-        if ($id && is_numeric($id)) {
-            $user = User::find($id);
-        }
-        if (!$user && $request->filled('current_email')) {
-            $user = User::where('email', strtolower(trim((string) $request->input('current_email'))))->first();
-        }
-        if (!$user && $request->filled('old_email')) {
-            $user = User::where('email', strtolower(trim((string) $request->input('old_email'))))->first();
-        }
-        if (!$user && $request->filled('email')) {
-            $user = User::where('email', strtolower(trim((string) $request->input('email'))))->first();
-        }
-        if (!$user && $request->filled('current_phone')) {
-            $cleanP = preg_replace('/[^0-9]/', '', (string) $request->input('current_phone'));
-            if (strlen($cleanP) >= 8) {
-                $user = User::where('phone_number', trim((string) $request->input('current_phone')))
-                    ->orWhere('phone_number', 'like', "%{$cleanP}%")
-                    ->first();
-            }
-        }
-        if (!$user && $request->filled('phone')) {
-            $cleanP = preg_replace('/[^0-9]/', '', (string) $request->input('phone'));
-            if (strlen($cleanP) >= 8) {
-                $user = User::where('phone_number', trim((string) $request->input('phone')))
-                    ->orWhere('phone_number', 'like', "%{$cleanP}%")
-                    ->first();
-            }
-        }
-        if (!$user && $request->user()) {
-            $user = $request->user();
-        }
-
-        if (!$user) {
+        if (! $user) {
             return response()->json(['success' => false, 'message' => 'Utilisateur non trouvé'], 404);
         }
 
@@ -661,31 +643,22 @@ class AuthController extends Controller
         return response()->json([
             'success' => true,
             'message' => 'Profil mis à jour avec succès dans MySQL',
-            'user'    => $this->serializeUser($user),
+            'user' => $this->serializeUser($user),
         ]);
     }
 
     public function changePassword(Request $request): JsonResponse
     {
-        $email = strtolower(trim((string) ($request->input('email') ?? '')));
-        $id = $request->input('id') ?? $request->input('user_id');
+        $user = $request->user();
 
-        $user = $id ? User::find($id) : null;
-        if (!$user && !empty($email)) {
-            $user = User::where('email', $email)->first();
-        }
-        if (!$user && $request->user()) {
-            $user = $request->user();
-        }
-
-        if (!$user) {
+        if (! $user) {
             return response()->json(['success' => false, 'message' => 'Utilisateur introuvable.'], 404);
         }
 
         $currentPassword = (string) ($request->input('currentPassword') ?? $request->input('current_password') ?? '');
         $newPassword = (string) ($request->input('newPassword') ?? $request->input('new_password') ?? $request->input('password') ?? '');
 
-        if (!empty($currentPassword) && !Hash::check($currentPassword, $user->password)) {
+        if (! empty($currentPassword) && ! Hash::check($currentPassword, $user->password)) {
             return response()->json(['success' => false, 'message' => 'Le mot de passe actuel est incorrect.'], 422);
         }
 
@@ -706,21 +679,23 @@ class AuthController extends Controller
             : base_path('storage/EmailSender.php');
         require_once $senderFile;
 
-        return new \EmailSender();
+        return new \EmailSender;
     }
 
     private function getDeviceFingerprint(Request $request): string
     {
         $clientFp = (string) ($request->header('X-Device-Fingerprint') ?? $request->input('device_fingerprint', ''));
         $ua = (string) $request->userAgent();
-        return hash('sha256', $clientFp . '|' . $ua);
+
+        return hash('sha256', $clientFp.'|'.$ua);
     }
 
     private function getLockoutKey(Request $request, string $email): string
     {
         $ip = (string) $request->ip();
         $fp = $this->getDeviceFingerprint($request);
-        return 'otp_lockout_' . hash('sha256', strtolower(trim($email)) . '|' . $ip . '|' . $fp);
+
+        return 'otp_lockout_'.hash('sha256', strtolower(trim($email)).'|'.$ip.'|'.$fp);
     }
 
     private function checkLockout(Request $request, string $email): ?JsonResponse
@@ -730,11 +705,12 @@ class AuthController extends Controller
 
         if ($lockedUntil && now()->timestamp < $lockedUntil) {
             $minutesLeft = max(1, (int) ceil(($lockedUntil - now()->timestamp) / 60));
+
             return response()->json([
-                'success'     => false,
-                'locked'      => true,
+                'success' => false,
+                'locked' => true,
                 'retry_after' => $lockedUntil - now()->timestamp,
-                'message'     => "Trop de tentatives échouées. Réessayez plus tard (dans {$minutesLeft} min).",
+                'message' => "Trop de tentatives échouées. Réessayez plus tard (dans {$minutesLeft} min).",
             ], 429);
         }
 
@@ -746,19 +722,19 @@ class AuthController extends Controller
         $score = 0;
         $reasons = [];
 
-        if (!$user->last_login_at || Carbon::parse($user->last_login_at)->lt(now()->subDays(30))) {
+        if (! $user->last_login_at || Carbon::parse($user->last_login_at)->lt(now()->subDays(30))) {
             $score += 60;
             $reasons[] = 'inactive_30_days';
         }
 
         $currentIp = (string) $request->ip();
-        if (!empty($user->last_login_ip) && $user->last_login_ip !== $currentIp) {
+        if (! empty($user->last_login_ip) && $user->last_login_ip !== $currentIp) {
             $score += 30;
             $reasons[] = 'new_ip';
         }
 
         $currentFp = $this->getDeviceFingerprint($request);
-        if (!empty($user->last_device_fingerprint) && !hash_equals($user->last_device_fingerprint, $currentFp)) {
+        if (! empty($user->last_device_fingerprint) && ! hash_equals($user->last_device_fingerprint, $currentFp)) {
             $score += 35;
             $reasons[] = 'new_device';
         }
@@ -798,7 +774,7 @@ class AuthController extends Controller
             }
         }
 
-        if (!$restaurantId) {
+        if (! $restaurantId) {
             $owned = Restaurant::where('created_by', $user->id)->first();
             if ($owned) {
                 $restaurantId = (string) ($owned->parent_restaurant_id ?? $owned->id);
@@ -822,23 +798,23 @@ class AuthController extends Controller
         }
 
         return [
-            'id'             => (string) $user->id,
-            'name'           => $user->name,
-            'email'          => $user->email,
-            'phone'          => $user->phone_number,
-            'role'           => $role,
-            'status'         => $user->status instanceof \BackedEnum ? $user->status->value : (string) $user->status,
-            'avatar_url'     => $user->avatar_url,
-            'hasAddress'     => $hasAddress,
-            'restaurantId'   => $restaurantId,
-            'restaurant_id'  => $restaurantId,
-            'branchId'       => $branchId,
-            'branch_id'      => $branchId,
+            'id' => (string) $user->id,
+            'name' => $user->name,
+            'email' => $user->email,
+            'phone' => $user->phone_number,
+            'role' => $role,
+            'status' => $user->status instanceof \BackedEnum ? $user->status->value : (string) $user->status,
+            'avatar_url' => $user->avatar_url,
+            'hasAddress' => $hasAddress,
+            'restaurantId' => $restaurantId,
+            'restaurant_id' => $restaurantId,
+            'branchId' => $branchId,
+            'branch_id' => $branchId,
             'restaurantSlug' => $restaurantSlug,
-            'rating'         => $driverRating,
-            'rating_cache'   => $driverRating,
-            'total_ratings'  => $driverTotalRatings,
-            'isLoggedIn'     => true,
+            'rating' => $driverRating,
+            'rating_cache' => $driverRating,
+            'total_ratings' => $driverTotalRatings,
+            'isLoggedIn' => true,
         ];
     }
 
