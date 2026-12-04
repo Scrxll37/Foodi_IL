@@ -1,11 +1,9 @@
 import React, { createContext, useContext, useState, useEffect } from "react";
 import { CartItem, UserAddress, UserProfile, FoodiNotification } from "../types";
 import {
+  apiFetch,
   saveCustomerAddress,
   fetchCustomerAddresses,
-  setSessionCookie,
-  getSessionCookie,
-  clearSessionCookie,
   clearAuthToken,
   preloadBrandAssets,
   fetchNotifications,
@@ -145,10 +143,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           if (parsed && parsed.isLoggedIn) return parsed;
         }
       }
-      const cookieUser = getSessionCookie();
-      if (cookieUser && cookieUser.isLoggedIn) {
-        return cookieUser;
-      }
       return defaultGuestUser;
     } catch {
       return defaultGuestUser;
@@ -260,13 +254,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         targetStorage.setItem("foodi_authenticated", "true");
         otherStorage.removeItem("foodi_user");
         otherStorage.removeItem("foodi_authenticated");
-        setSessionCookie(user);
       } else {
         localStorage.removeItem("foodi_user");
         localStorage.removeItem("foodi_authenticated");
         sessionStorage.removeItem("foodi_user");
         sessionStorage.removeItem("foodi_authenticated");
-        clearSessionCookie();
       }
     } catch {}
   }, [user, rememberSession]);
@@ -495,11 +487,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const logout = () => {
+    void apiFetch("/auth/logout", { method: "POST" }).catch(() => {});
     localStorage.removeItem("foodi_authenticated");
     localStorage.removeItem("foodi_user");
     localStorage.removeItem("foodi_cart");
     clearAuthToken();
-    clearSessionCookie();
     purgeNonEssentialStorage();
     sessionStorage.clear();
     setRememberSession(true);

@@ -209,6 +209,7 @@ export type OrderStatus =
 
 export interface OrderRecord {
   id: string;
+  dbId?: string | number;
   token?: string;
   restaurantName: string;
   restaurantLogo: string;

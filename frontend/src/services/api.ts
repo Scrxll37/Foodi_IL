@@ -39,30 +39,6 @@ export function clearAuthToken(): void {
   localStorage.removeItem("foodi_token");
 }
 
-export function getStoredUserId(): string {
-  if (typeof window === "undefined") return "";
-  try {
-    const rawUser =
-      localStorage.getItem("user") ||
-      localStorage.getItem("auth_user") ||
-      localStorage.getItem("foodi_user");
-    if (rawUser) {
-      const parsed = JSON.parse(rawUser);
-      if (parsed?.id) return String(parsed.id);
-    }
-  } catch {}
-  if (typeof document !== "undefined") {
-    const match = document.cookie.match(/(?:^|;\s*)foodi_session=([^;]+)/);
-    if (match) {
-      try {
-        const parsed = JSON.parse(decodeURIComponent(match[1]));
-        if (parsed?.id) return String(parsed.id);
-      } catch {}
-    }
-  }
-  return "";
-}
-
 export const DEFAULT_TARIFS: PlatformTarifs = {
   pricePerKm: 4,
   minDeliveryFee: 8,
@@ -151,7 +127,6 @@ function setCached<T>(key: string, data: T): void {
 export async function apiFetch<T>(endpoint: string, options?: RequestInit): Promise<T> {
   const url = `${API_BASE_URL}${endpoint}`;
   const token = getAuthToken();
-  const userId = getStoredUserId();
   const response = await fetch(url, {
     credentials: "include",
     ...options,
@@ -160,7 +135,6 @@ export async function apiFetch<T>(endpoint: string, options?: RequestInit): Prom
       "Content-Type": "application/json",
       "X-Device-Fingerprint": getDeviceFingerprint(),
       ...(token ? { "Authorization": `Bearer ${token}` } : {}),
-      ...(userId ? { "X-User-Id": userId } : {}),
       ...(options?.headers || {}),
     },
   });
@@ -458,27 +432,6 @@ export async function completeDriverDelivery(
   });
 }
 
-export function setSessionCookie(user: any): void {
-  if (typeof document === "undefined") return;
-  const cookieVal = encodeURIComponent(JSON.stringify(user));
-  document.cookie = `foodi_session=${cookieVal}; path=/; max-age=604800; SameSite=Lax`;
-}
-
-export function getSessionCookie(): any | null {
-  if (typeof document === "undefined") return null;
-  const match = document.cookie.match(/(?:^|;\s*)foodi_session=([^;]+)/);
-  if (!match) return null;
-  try {
-    return JSON.parse(decodeURIComponent(match[1]));
-  } catch {
-    return null;
-  }
-}
-
-export function clearSessionCookie(): void {
-  if (typeof document === "undefined") return;
-  document.cookie = "foodi_session=; path=/; max-age=0";
-}
 
 export interface HomeDataResponse {
   cuisines?: any[];
@@ -946,7 +899,6 @@ export async function apiFetchBlob(
   options?: RequestInit
 ): Promise<Blob> {
   const token = getAuthToken();
-  const userId = getStoredUserId();
   const url =
     endpointOrUrl.startsWith("http://") ||
     endpointOrUrl.startsWith("https://") ||
@@ -959,7 +911,6 @@ export async function apiFetchBlob(
     ...options,
     headers: {
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...(userId ? { "X-User-Id": userId } : {}),
       ...(options?.headers || {}),
     },
   });
