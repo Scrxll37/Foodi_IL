@@ -27,6 +27,7 @@ Type-check and build the frontend from `frontend/`:
 
 ```text
 npm run build
+
 ```
 
 ## Repository structure
