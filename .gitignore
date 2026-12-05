@@ -54,3 +54,6 @@ AGENTS.md
 .claude/
 .cursor/
 .gemini/
+
+# Local project report and screenshots
+/rapport/
