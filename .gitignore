@@ -19,6 +19,7 @@ backend/.env.*
 backend/public/build/
 backend/public/hot
 backend/public/storage
+**/public/data/drivers/
 
 # Databases & SQL dumps
 *.sql
