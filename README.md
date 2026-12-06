@@ -51,3 +51,9 @@ Foodi_IL/
 ## API overview
 
 The API is defined in `backend/routes/api.php`. Public endpoints include restaurant browsing and authentication. Customer, restaurant, driver, and administrator operations are grouped behind authentication and role checks. The `/api/health` endpoint can be used to check that the backend is responding.
+
+## License
+
+Foodi is licensed under the [MIT License](LICENSE). You may use, modify, and
+redistribute the project under its terms. Third-party dependencies and assets
+may have their own licenses.
